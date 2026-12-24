@@ -1,0 +1,9 @@
+{
+  "siteType": "lab-project",
+  "theme": "lab",
+  "publicDir": "dist",
+  "blDir": "src/_bl",
+  "cssGlobs": ["src/**/*.css"],
+  "siteOrigin": "https://deckprint.brightloopapps.com",
+  "allowOrigins": []
+}

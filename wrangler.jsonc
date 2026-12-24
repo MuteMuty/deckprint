@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "deckprint",
+  "compatibility_date": "2026-11-01",
+  // A preview on workers.dev only: the deckprint.brightloopapps.com route is added at launch.
+  "workers_dev": true,
+  "assets": {
+    "directory": "./dist",
+    // An address that isn't a file gets the 404 page, with a 404.
+    "not_found_handling": "404-page"
+  }
+}

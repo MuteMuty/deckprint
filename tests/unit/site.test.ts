@@ -1,0 +1,101 @@
+// The scaffold: a workers.dev preview with no route yet, the 404 page for unknown addresses, crawler
+// files, share tags for the launch address, the shared chrome, the design system's parts and the
+// source of the randomness figure on the page.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { SOURCE_URL } from "../../src/core/randomness.ts";
+
+const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+const URL_ = "https://deckprint.brightloopapps.com/";
+
+test("wrangler: static files from dist on workers.dev, with no route or custom domain", () => {
+  const w = read("wrangler.jsonc");
+  assert.match(w, /"name": "deckprint"/);
+  assert.match(w, /"workers_dev": true/);
+  assert.match(w, /"directory": "\.\/dist"/);
+  assert.doesNotMatch(w, /"routes?"|custom_domain/);
+  assert.match(w, /"not_found_handling":\s*"404-page"/);
+});
+
+test("lab.json names the worker, its commands and the smoke path", () => {
+  const lab = JSON.parse(read("lab.json"));
+  assert.equal(lab.name, "deckprint");
+  assert.equal(lab.worker, "deckprint");
+  assert.equal(lab.url, "https://deckprint.brightloopapps.com");
+  assert.equal(lab.commands.deploy, "npm run check && npx wrangler deploy");
+  for (const k of ["install", "test", "build", "serve", "playtest"]) assert.ok(lab.commands[k], k);
+  assert.deepEqual(lab.smoke, ["/"]);
+});
+
+test("the design system: lab-project in the Lab theme, its check in package.json", () => {
+  const bl = JSON.parse(read("bl.config.json"));
+  assert.deepEqual(bl, { siteType: "lab-project", theme: "lab", publicDir: "dist", blDir: "src/_bl", cssGlobs: ["src/**/*.css"], siteOrigin: "https://deckprint.brightloopapps.com", allowOrigins: [] });
+  assert.equal(JSON.parse(read("package.json")).scripts.check, "node src/_bl/tools/check.mjs");
+  assert.match(read(".gitattributes"), /^src\/_bl\/\*\* linguist-vendored$/m);
+  const main = read("src/main.ts");
+  assert.ok(main.indexOf('import "./_bl/bl.css"') < main.indexOf('import "./_bl/theme.css"'));
+  assert.ok(main.indexOf('import "./_bl/theme.css"') < main.indexOf('import "./style.css"'));
+});
+
+test("TypeScript throughout: no JavaScript of Deckprint's own outside the vendored design system", () => {
+  const found: string[] = [];
+  const walk = (dir: string) => {
+    for (const name of readdirSync(new URL(`../../${dir}`, import.meta.url))) {
+      const path = `${dir}/${name}`;
+      if (statSync(new URL(`../../${path}`, import.meta.url)).isDirectory()) {
+        if (path !== "src/_bl") walk(path);
+      } else if (/\.(c|m)?js$/.test(name)) found.push(path);
+    }
+  };
+  for (const dir of ["src", "tests", "scripts"]) walk(dir);
+  assert.deepEqual(found, []);
+});
+
+test("share tags for the launch address, and a 1200 x 630 PNG", () => {
+  const page = read("index.html");
+  assert.match(page, new RegExp(`<link rel="canonical" href="${URL_}" />`));
+  assert.match(page, new RegExp(`<meta property="og:url" content="${URL_}" />`));
+  assert.match(page, /<meta property="og:title" content="Deckprint" \/>/);
+  assert.match(page, /<meta property="og:description" content="[^"]+" \/>/);
+  assert.match(page, /<meta property="og:type" content="website" \/>/);
+  assert.match(page, new RegExp(`<meta property="og:image" content="${URL_}og.png" />`));
+  assert.match(page, /<meta name="twitter:card" content="summary_large_image" \/>/);
+  const png = readFileSync(new URL("../../public/og.png", import.meta.url));
+  assert.equal(png.toString("latin1", 1, 4), "PNG");
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630]);
+});
+
+test("the shared chrome: nav back to the Lab with Deckprint's own mark, the footer's credit and Privacy", () => {
+  for (const file of ["index.html", "404.html"]) {
+    const page = read(file);
+    assert.match(page, /class="bl-nav bl-nav--flow/, file);
+    assert.match(page, /aria-label="Deckprint home"/, file);
+    assert.match(page, /<li class="bl-nav__back"><a href="https:\/\/lab\.brightloopapps\.com\/">BrightLoop Lab<\/a><\/li>/, file);
+    assert.match(page, /class="bl-footer/, file);
+    assert.match(page, /Made by <a href="https:\/\/github\.com\/MuteMuty">Erik Pahor<\/a> at <a href="https:\/\/lab\.brightloopapps\.com\/">BrightLoop Lab<\/a>/, file);
+    assert.match(page, /<a href="https:\/\/lab\.brightloopapps\.com\/privacy">Privacy<\/a>/, file);
+    assert.doesNotMatch(page, /bl-nav__ring|bl-nav__loop/, `${file} uses its own mark`);
+  }
+  assert.match(read("404.html"), /<meta name="robots" content="noindex" \/>/);
+});
+
+test("the controls are design-system parts: Riffle is the bl-toy-button, New deck a bl-link", () => {
+  const page = read("index.html");
+  assert.match(page, /<button id="riffle" class="bl-toy-button[^"]*" type="button">Riffle<\/button>/);
+  assert.match(page, /<button id="reset" class="bl-link[^"]*" type="button">New deck<\/button>/);
+  assert.equal(page.match(/bl-toy-button"|bl-toy-button /g)?.length, 1, "one toy button");
+  assert.doesNotMatch(page, /class="bl-button/, "no second main button");
+});
+
+test("the page links the source of its randomness figure, and the deck never scrolls the page", () => {
+  const page = read("index.html");
+  assert.ok(page.includes(`href="${SOURCE_URL}"`));
+  assert.match(page, /Bayer &amp; Diaconis/);
+  assert.match(read("src/style.css"), /\.table \{[^}]*touch-action: none;/s);
+});
+
+test("robots.txt points at the sitemap, which lists the page", () => {
+  assert.equal(read("public/robots.txt"), "User-agent: *\nAllow: /\nSitemap: https://deckprint.brightloopapps.com/sitemap.xml\n");
+  assert.match(read("public/sitemap.xml"), /<loc>https:\/\/deckprint\.brightloopapps\.com\/<\/loc>/);
+});

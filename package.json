@@ -1,0 +1,27 @@
+{
+  "name": "deckprint",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc -p . --noEmit && tsc -p tests",
+    "test": "tsc -p tests && node --test \"tests/unit/*.test.ts\"",
+    "build": "tsc -p . --noEmit && vite build && vite build --config vite.404.config.ts",
+    "preview": "vite preview",
+    "playtest": "node tests/playtest.ts",
+    "og": "node scripts/og.ts",
+    "check": "node src/_bl/tools/check.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "playwright": "^1.52.0",
+    "typescript": "5.8.3",
+    "vite": "6.3.5",
+    "wrangler": "4.160.0"
+  },
+  "allowScripts": {
+    "esbuild": false,
+    "fsevents": false,
+    "workerd": false
+  }
+}
