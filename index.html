@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Deckprint: riffle a deck into an order no one has ever held</title>
+    <meta name="description" content="Riffle a deck of 52 rainbow cards and watch its order break up. After seven riffles, the order almost certainly has never existed before." />
+    <link rel="canonical" href="https://deckprint.brightloopapps.com/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Deckprint" />
+    <meta property="og:url" content="https://deckprint.brightloopapps.com/" />
+    <meta property="og:title" content="Deckprint" />
+    <meta property="og:description" content="Riffle a deck until its order is one no one has ever held. Seven riffles is enough." />
+    <meta property="og:image" content="https://deckprint.brightloopapps.com/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Deckprint: a fanned deck of cards in rainbow order, and below it the same colours scattered after seven riffles." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f5f1f8" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#1c1733" media="(prefers-color-scheme: dark)" />
+  </head>
+  <body>
+    <a class="bl-skip" href="#main">Skip to content</a>
+    <header class="bl-nav bl-nav--flow top">
+      <a class="bl-nav__mark" href="/" aria-label="Deckprint home">
+        <svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect x="10" y="5" width="12" height="18" rx="2.5" transform="rotate(-17 16 28)" fill="none" stroke="currentColor" stroke-width="2.6" /><rect x="10" y="5" width="12" height="18" rx="2.5" transform="rotate(17 16 28)" fill="none" style="stroke: var(--c-decor)" stroke-width="2.6" /></svg>
+        Deckprint
+      </a>
+      <nav class="bl-nav__links" aria-label="BrightLoop Lab">
+        <ul>
+          <li class="bl-nav__back"><a href="https://lab.brightloopapps.com/">BrightLoop Lab</a></li>
+        </ul>
+      </nav>
+    </header>
+
+    <main id="main" class="stage">
+      <section class="hero" aria-labelledby="title">
+        <h1 id="title" class="title">Riffle it into an order no one has ever held.</h1>
+        <!-- The deck: drawn by ui/deck.ts. A tap, click or swipe on it riffles; it never scrolls the page. -->
+        <div class="table-wrap">
+          <div id="table" class="table" aria-hidden="true"></div>
+        </div>
+        <div class="controls">
+          <button id="riffle" class="bl-toy-button bl-toy-button--invited" type="button">Riffle</button>
+        </div>
+        <p id="line" class="line" role="status" aria-live="polite">A new deck, in order.</p>
+      </section>
+
+      <section class="readout" aria-label="How shuffled the deck is">
+        <dl class="figures">
+          <div class="fig"><dt>Riffles</dt><dd id="riffles">0</dd></div>
+          <div class="fig"><dt>Rising sequences</dt><dd id="rising">1</dd></div>
+        </dl>
+        <p class="note">A rising sequence is a run of cards still in their first order. A new deck has 1, each riffle can at most double them, and a random deck has about 26.</p>
+
+        <div class="meter">
+          <div id="meter" class="meter-bar" role="meter" aria-label="How random the deck is" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0" aria-valuetext="Ordered">
+            <span id="meter-fill" class="meter-fill"></span>
+          </div>
+          <div class="meter-ends" aria-hidden="true"><span>Ordered</span><span>Random</span></div>
+          <p class="note">Distance from random: <strong id="distance" class="distance">1.000</strong>, from <a id="source" href="https://www.stat.berkeley.edu/~aldous/157/Papers/bayer_diaconis.pdf" rel="noopener">Bayer &amp; Diaconis (1992)</a>, table 1.</p>
+        </div>
+
+        <figure class="strip-fig">
+          <div id="strip" class="strip" role="img" aria-label="The deck's colours in order: a smooth rainbow."></div>
+          <figcaption class="note">The deck's order, top card on the left, each card in the colour of its first place.</figcaption>
+        </figure>
+
+        <p id="seven" class="seven" hidden>Seven riffles makes a deck of 52 random (<a href="https://www.stat.berkeley.edu/~aldous/157/Papers/bayer_diaconis.pdf" rel="noopener">Bayer &amp; Diaconis, 1992</a>).</p>
+
+        <p class="reset-row"><button id="reset" class="bl-link reset" type="button">New deck</button></p>
+      </section>
+
+      <!-- The like heart. Hidden until the counts load from the lab hub (see core/likes.ts). -->
+      <div class="like-row">
+        <button id="like" class="like" type="button" aria-pressed="false" hidden>
+          <svg class="icon heart" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13.7 2.7 8.5a3.2 3.2 0 0 1 4.6-4.5l.7.7.7-.7a3.2 3.2 0 0 1 4.6 4.5z" /></svg>
+          <span id="like-n" class="like-n">0</span>
+        </button>
+        <p id="like-note" class="like-note" role="status" aria-live="polite"></p>
+      </div>
+    </main>
+
+    <footer class="bl-footer bl-footer--compact foot">
+      <div class="bl-wrap">
+        <p>Made by <a href="https://github.com/MuteMuty">Erik Pahor</a> at <a href="https://lab.brightloopapps.com/">BrightLoop Lab</a>.</p>
+        <nav aria-label="Links"><a href="https://lab.brightloopapps.com/privacy">Privacy</a></nav>
+      </div>
+    </footer>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

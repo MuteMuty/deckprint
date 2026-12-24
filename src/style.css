@@ -1,0 +1,253 @@
+/* Deckprint's own styles, on top of the design system's page stylesheet (bl.css) and the Lab theme.
+   Colours, spacing and type come from the theme's tokens; the one exception is the cards' rainbow,
+   the deck's own colours, set per card as --card by the script (core/colour.ts). One column: the
+   question, the fanned deck and the Riffle button, then how shuffled the deck is. */
+
+body {
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+}
+
+.top { padding-top: max(var(--space-lg), env(safe-area-inset-top)); }
+
+.stage {
+  flex: 1;
+  width: 100%;
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: var(--space-xs) var(--gutter) var(--space-xl);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xl);
+  /* A riffle's halves may swing past a narrow screen's edge: they never make the page scroll sideways. */
+  overflow-x: clip;
+}
+
+/* ---- the question, the deck and the Riffle button ---- */
+/* The Riffle button is the design system's bl-toy-button: its invited ring (until the first riffle)
+   and its press come from there. */
+
+.hero {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-md);
+  text-align: center;
+}
+
+.title {
+  max-width: 34rem;
+  font-family: var(--font-display);
+  font-size: clamp(1.75rem, 1.1rem + 3vw, 2.75rem);
+  font-weight: 600;
+  line-height: var(--leading-section);
+  letter-spacing: var(--tracking-section);
+  text-wrap: balance;
+}
+
+/* The table the deck lies on. Its width sets the cards' size: the fan is about 3.7 card heights
+   across, and a card is two thirds as wide as it is tall. */
+.table-wrap {
+  width: 100%;
+  container-type: inline-size;
+}
+.table {
+  --card-h: min(8.5rem, (100cqi - 0.5rem) / 3.7);
+  --card-w: calc(var(--card-h) * 2 / 3);
+  position: relative;
+  height: calc(var(--card-h) * 1.82);
+  margin-top: var(--space-xs);
+  /* A swipe on the deck riffles it: the page never scrolls or zooms from here. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  cursor: pointer;
+}
+
+/* A card: its colour, a rim in the page's paper so overlapping cards stay apart, and a lighter inset
+   edge so it reads as a card. Each one turns about a pivot one card height below its foot. */
+.card {
+  position: absolute;
+  top: 0;
+  left: calc(50% - var(--card-w) / 2);
+  width: var(--card-w);
+  height: var(--card-h);
+  border: 2px solid var(--c-paper);
+  border-radius: calc(var(--card-h) * 0.08);
+  background: var(--card);
+  box-shadow:
+    inset 0 0 0 calc(var(--card-h) * 0.04) color-mix(in oklab, var(--c-paper-2) 30%, transparent),
+    0 1px 3px color-mix(in oklab, var(--c-ink) 22%, transparent);
+  transform-origin: 50% 200%;
+  will-change: transform;
+}
+
+.controls {
+  display: grid;
+  place-items: center;
+  padding: var(--space-xs) 0 0;
+}
+
+.line {
+  min-height: 3.2em;
+  max-width: 30rem;
+  color: var(--c-ink);
+  font-size: var(--text-lead-feature);
+  line-height: var(--leading-lead);
+  font-weight: 500;
+  text-wrap: balance;
+}
+
+/* ---- how shuffled the deck is ---- */
+
+.readout {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.figures {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-md);
+  margin: 0;
+}
+.fig {
+  display: grid;
+  gap: 0.15rem;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--c-rule);
+  border-radius: var(--radius-field);
+  background: var(--c-paper-2);
+}
+.fig dt { color: var(--c-ink-2); font-size: var(--text-sm); }
+.fig dd {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(2rem, 1.5rem + 2vw, 2.75rem);
+  font-weight: 600;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.note {
+  color: var(--c-ink-2);
+  font-size: var(--text-sm);
+}
+
+/* From ordered to random: the fill grows as the distance from random falls. */
+.meter { display: grid; gap: var(--space-xs); }
+.meter-bar {
+  position: relative;
+  height: 0.9rem;
+  overflow: hidden;
+  border: 1px solid var(--c-rule);
+  border-radius: var(--radius-pill);
+  background: var(--c-paper-2);
+}
+.meter-fill {
+  --toward: 0;
+  position: absolute;
+  inset: 0;
+  background: var(--c-action);
+  transform: scaleX(var(--toward));
+  transform-origin: left;
+}
+.meter-ends {
+  display: flex;
+  justify-content: space-between;
+  color: var(--c-ink-2);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.distance { color: var(--c-ink); font-variant-numeric: tabular-nums; }
+
+/* The deck's order as a strip: one band per card, top card on the left. */
+.strip-fig { display: grid; gap: var(--space-xs); margin: 0; }
+.strip {
+  display: flex;
+  height: 3rem;
+  overflow: hidden;
+  border: 1px solid var(--c-rule);
+  border-radius: var(--radius-field);
+}
+.strip span {
+  flex: 1;
+  background: var(--card);
+}
+
+.seven {
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-field);
+  background: color-mix(in oklab, var(--c-action) 12%, var(--c-paper));
+  font-weight: 500;
+}
+.seven[hidden] { display: none; }
+
+/* New deck: a second action beside the Riffle button, so a bl-link, on a button. */
+.reset-row { display: flex; justify-content: center; }
+.reset {
+  min-height: 44px;
+  padding: 0 var(--space-xs);
+  border: 0;
+  background: none;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 25%;
+  text-decoration-color: color-mix(in oklab, var(--c-ink) 32%, transparent);
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .reset:hover { text-decoration-color: currentColor; }
+}
+.reset:focus-visible { outline: var(--focus-width, 3px) solid var(--c-focus); outline-offset: 3px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .meter-fill { transition: transform 0.5s ease; }
+}
+
+/* ---- the like heart: an outline, filled once liked. Hidden until the counts load. ---- */
+
+.like-row {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-xs);
+}
+.like {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 44px;
+  padding: 0 1rem 0 0.9rem;
+  border: 1px solid var(--c-rule);
+  border-radius: var(--radius-pill);
+  background: var(--c-paper-2);
+  color: var(--c-ink);
+  font: inherit;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.like[hidden] { display: none; }
+.like:focus-visible { outline: var(--focus-width, 3px) solid var(--c-focus); outline-offset: 3px; }
+.like .icon { width: 1rem; height: 1rem; }
+.heart { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; overflow: visible; }
+.like[aria-pressed="true"] { border-color: color-mix(in oklab, var(--c-action) 55%, transparent); }
+.like[aria-pressed="true"] .heart { fill: var(--c-action); stroke: var(--c-action); }
+.like-note { min-height: 0; color: var(--c-ink-2); font-size: var(--text-sm); }
+.like-note:empty { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .heart { transition: fill 0.15s, stroke 0.15s; }
+  .like.pop .heart { animation: like-pop 0.35s ease-out; }
+}
+@keyframes like-pop {
+  40% { transform: scale(1.3); }
+}
+
+.foot { padding-top: var(--space-sm); }
+
+@media (max-width: 480px) {
+  .stage { gap: var(--space-lg); }
+  .hero { gap: var(--space-sm); }
+  .figures { gap: var(--space-sm); }
+  .fig { padding: var(--space-xs) var(--space-sm); }
+}
