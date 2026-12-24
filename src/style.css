@@ -176,17 +176,37 @@ body {
   background: var(--card);
 }
 
-.seven {
-  padding: var(--space-sm) var(--space-md);
-  border-radius: var(--radius-field);
-  background: color-mix(in oklab, var(--c-action) 12%, var(--c-paper));
-  font-weight: 500;
-}
+/* From seven riffles, the distance note says once that seven is enough (the line above says what that
+   means for the order, so nothing is said twice). */
 .seven[hidden] { display: none; }
 
-/* New deck: a second action beside the Riffle button, so a bl-link, on a button. */
-.reset-row { display: flex; justify-content: center; }
-.reset {
+/* A deck from a link: under its line, the way to a deck of your own. */
+.own-row { margin-top: calc(-1 * var(--space-sm)); }
+.own-row[hidden] { display: none; }
+
+/* Share this deck (the readout's one bl-button, from the first riffle) and New deck beside it, then what
+   sharing did, in the bl-message line, and the picture to download when there's no share sheet. */
+.share {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-xs);
+  margin-top: var(--space-xs);
+  text-align: center;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-xs) var(--space-md);
+}
+.share [hidden] { display: none; }
+.share-about { max-width: 30rem; text-wrap: balance; }
+.share-note:empty { min-height: 0; }
+.download-row a { display: inline-flex; align-items: center; min-height: 44px; }
+
+/* New deck and Start your own deck: second actions, so bl-links, on buttons. */
+.plain-link {
   min-height: 44px;
   padding: 0 var(--space-xs);
   border: 0;
@@ -198,9 +218,9 @@ body {
   cursor: pointer;
 }
 @media (hover: hover) {
-  .reset:hover { text-decoration-color: currentColor; }
+  .plain-link:hover { text-decoration-color: currentColor; }
 }
-.reset:focus-visible { outline: var(--focus-width, 3px) solid var(--c-focus); outline-offset: 3px; }
+.plain-link:focus-visible { outline: var(--focus-width, 3px) solid var(--c-focus); outline-offset: 3px; }
 
 @media (prefers-reduced-motion: no-preference) {
   .meter-fill { transition: transform 0.5s ease; }

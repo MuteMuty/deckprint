@@ -10,6 +10,13 @@
 // the cards move with no animation. The like heart uses a mocked API (never the live one): it shows the
 // mocked count, likes once, and stays hidden when the API is down or slow, while the deck still riffles.
 //
+// The deck in the link: each riffle writes the deck into the address's fragment without adding history;
+// a deck link opens that exact deck (order, riffle count, rising sequences) in its "check my deck" view at
+// phone and laptop sizes, survives a reload, riffles on from where it was and gives way to a new deck;
+// broken or tampered fragments open a new deck quietly. Share: with a stand-in Web Share API it hands over
+// the link and a PNG, and without one it copies the link, says so and offers the PNG to download. Both
+// PNGs are saved and their strips read back band by band against the deck.
+//
 // Every request is watched: nothing may go anywhere but Deckprint's own origin and the lab hub's like
 // API. A separate run under a made-up *.brightloopapps.com address checks the usage events with the
 // hub's built shared script and a stand-in PostHog: $pageview, play_started and play_finished, once each.
@@ -20,12 +27,16 @@
 //        LAB_ANALYTICS_JS  the hub's built shared analytics script (default: ~/brightloop-lab/lab/hub/public/analytics/v1.js)
 // Exit:  0 = pass, 1 = fail (reasons printed)
 import { chromium } from "playwright";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 import { gunzipSync } from "node:zlib";
 import assert from "node:assert/strict";
+import { encodeOrder, fromFragment, toFragment } from "../src/core/link.ts";
+import { freshDeck, riffle, risingSequences, seeded } from "../src/core/riffle.ts";
+import { sharedLine } from "../src/core/words.ts";
+import { PICTURE, bandEdges } from "../src/core/picture.ts";
 
 const base = process.argv[2];
 if (!base) {
@@ -85,7 +96,7 @@ async function mockLikes(context, mode: LikeMode = "ok") {
 
 // --- pages ----------------------------------------------------------------------------------------
 type Seen = { url: string; method: string; body: number; after: boolean };
-type Opts = { width: number; height: number; scheme: "light" | "dark"; phone: boolean; likes?: LikeMode; reduced?: boolean };
+type Opts = { width: number; height: number; scheme: "light" | "dark"; phone: boolean; likes?: LikeMode; reduced?: boolean; path?: string; webShare?: boolean };
 
 async function openPage(browser, name: string, opts: Opts) {
   const context = await browser.newContext({
@@ -97,6 +108,7 @@ async function openPage(browser, name: string, opts: Opts) {
     deviceScaleFactor: opts.phone ? 2 : 1,
   });
   const likes = await mockLikes(context, opts.likes ?? "ok");
+  await standInShare(context, opts.webShare ?? false);
   const page = await context.newPage();
   const seen: Seen[] = [];
   let loaded = false;
@@ -105,9 +117,38 @@ async function openPage(browser, name: string, opts: Opts) {
   const downLine = (t: string) => opts.likes === "down" && /Failed to load resource: net::ERR_FAILED/.test(t);
   page.on("console", (m) => m.type() === "error" && !downLine(m.text()) && fail(`${name}: console error: ${m.text()}`));
   page.on("pageerror", (e) => fail(`${name}: page error: ${e.message}`));
-  await page.goto(base, { waitUntil: "load" });
+  await page.goto(new URL(opts.path ?? "/", base).href, { waitUntil: "load" });
   loaded = true;
   return { page, context, seen, likes };
+}
+
+/**
+ * The share sheet and the clipboard, as the page sees them: a stand-in Web Share API that keeps what it
+ * was handed (the picture as bytes), or none at all, and a stand-in clipboard in the page. Never the
+ * system's real share sheet or clipboard, which may be the person's own on this Mac.
+ */
+async function standInShare(context, webShare: boolean) {
+  await context.addInitScript((webShare) => {
+    const w = window as any;
+    w.__clipboard = "";
+    const clipboard = { writeText: async (t: string) => void (w.__clipboard = String(t)), readText: async () => w.__clipboard };
+    Object.defineProperty(Navigator.prototype, "clipboard", { get: () => clipboard, configurable: true });
+    if (!webShare) {
+      Object.defineProperty(Navigator.prototype, "share", { value: undefined, configurable: true });
+      Object.defineProperty(Navigator.prototype, "canShare", { value: undefined, configurable: true });
+      return;
+    }
+    w.__shared = [];
+    Object.defineProperty(Navigator.prototype, "canShare", { value: (data) => !data.files || data.files.every((f) => f instanceof File && f.type === "image/png"), configurable: true });
+    Object.defineProperty(Navigator.prototype, "share", {
+      configurable: true,
+      value: async (data) => {
+        const files = [];
+        for (const f of data.files ?? []) files.push({ name: f.name, type: f.type, isFile: f instanceof File, bytes: Array.from(new Uint8Array(await f.arrayBuffer())) });
+        w.__shared.push({ url: data.url, title: data.title, text: data.text, files });
+      },
+    });
+  }, webShare);
 }
 
 /** Nothing but Deckprint's own files and the like API, and after load nothing with a body except a like. */
@@ -127,6 +168,7 @@ const state = (page) => page.evaluate(() => ({
   drawn: window.__deckprint.drawn(),
   rising: window.__deckprint.rising(),
   animating: window.__deckprint.animating(),
+  fromLink: window.__deckprint.fromLink(),
 }));
 const shot = (page, file: string) => page.screenshot({ path: join(out, file) });
 const shotFull = (page, file: string) => page.screenshot({ path: join(out, file), fullPage: true });
@@ -149,8 +191,9 @@ const centre = async (page, sel: string) => {
 };
 
 /** After a riffle: the line, the figures, the bar and the strip all say what the deck is. */
-async function checkShown(page, k: number) {
+async function checkShown(page, k: number, fromLink = false) {
   const s = await state(page);
+  assert.equal(s.fromLink, fromLink, "the check-my-deck view");
   assert.equal(s.riffles, k, "riffle count");
   assert.ok(s.rising >= 1 && s.rising <= 2 ** k, `${s.rising} rising sequences after ${k} riffles`);
   assert.deepEqual([...s.deck].sort((a, b) => a - b), Array.from({ length: 52 }, (_, i) => i), "the deck isn't the 52 cards");
@@ -160,11 +203,18 @@ async function checkShown(page, k: number) {
   const line = await page.locator("#line").textContent();
   const table = [1, 1, 1, 1, 0.924, 0.614, 0.334, 0.167, 0.085, 0.043];
   if (k <= 10) assert.equal(await page.locator("#distance").textContent(), (k === 0 ? 1 : table[k - 1]).toFixed(3));
-  if (k === 0) assert.equal(line, "A new deck, in order.");
+  if (fromLink) assert.equal(line, sharedLine(k));
+  else if (k === 0) assert.equal(line, "A new deck, in order.");
   else if (k <= 3) assert.equal(line, `Riffles: ${k}. Still very ordered.`);
   else if (k >= 7) assert.equal(line, `Riffles: ${k}. This order has almost certainly never existed before (52! ≈ 8×10⁶⁷).`);
   else assert.match(line, new RegExp(`^Riffles: ${k}\\. `));
   assert.equal(await page.locator("#seven").isVisible(), k >= 7, `the seven-riffles line at ${k}`);
+  assert.equal(await page.locator("#own").isVisible(), fromLink, "Start your own deck");
+  assert.equal(await page.locator("#share").isVisible(), k >= 1, `Share at ${k} riffles`);
+  // The address holds this deck (none for a new one), and says nothing else.
+  const hash = await page.evaluate(() => location.hash);
+  if (k === 0) assert.equal(hash, "", "a new deck's address has no fragment");
+  else assert.deepEqual(fromFragment(hash), { deck: s.deck, riffles: k }, "the address isn't this deck");
   // The strip shows the deck, top card first: each band in its card's colour.
   const bands = await page.locator("#strip span").evaluateAll((els) => els.map((e) => (e as HTMLElement).style.getPropertyValue("--card")));
   const cards = await page.locator("#table .card").evaluateAll((els) => els.map((e) => (e as HTMLElement).style.getPropertyValue("--card")));
@@ -193,6 +243,7 @@ async function playFlow(label: string, opts: Opts) {
     await page.waitForSelector("#like:not([hidden])", { timeout: 5000 });
     assert.equal(await page.locator("#like-n").textContent(), "12");
     await shot(page, `${label}-new.png`);
+    const history = await page.evaluate(() => history.length);
 
     let k = 0;
     if (opts.phone) {
@@ -247,11 +298,23 @@ async function playFlow(label: string, opts: Opts) {
     }
     await settle(page);
     await shot(page, `${label}-riffle-1-to-7.png`);
-    assert.equal(await page.locator("#seven a").getAttribute("href"), SOURCE);
+    assert.equal(await page.evaluate(() => history.length), history, "riffles added history entries");
+    // At seven the page says each thing once: the line that the order is new, the note that seven is
+    // enough, and one link to the source.
     assert.equal(await page.locator("#source").getAttribute("href"), SOURCE);
+    assert.equal(await page.locator(`a[href="${SOURCE}"]`).count(), 1, "the source is linked more than once");
+    const text = await page.locator("main").innerText();
+    for (const said of ["never existed before", "seven riffles makes", "Bayer & Diaconis"]) {
+      assert.equal(text.split(said).length - 1, 1, `"${said}" said ${text.split(said).length - 1} times`);
+    }
     assert.equal(await page.locator("#meter").getAttribute("aria-valuenow"), "0.666");
     await shotFull(page, `${label}-seven.png`);
     await checkNothingStored(page, context);
+    // A reload keeps the deck, still the visitor's own (not "someone shuffled this deck").
+    const seven = (await state(page)).deck;
+    await page.reload({ waitUntil: "load" });
+    assert.deepEqual((await checkShown(page, 7)).deck, seven, "a reload lost the deck");
+    await page.waitForSelector("#like:not([hidden])", { timeout: 5000 });
 
     // New deck: back to the rainbow, in one press.
     await (opts.phone ? page.tap("#reset") : page.click("#reset"));
@@ -313,6 +376,230 @@ async function reducedFlow(label: string) {
     await shot(page, `${label}.png`);
     console.log(`${label}: riffle and New deck moved the cards with no animation`);
   });
+  await context.close();
+  await browser.close();
+}
+
+// --- the deck in a link ---------------------------------------------------------------------------
+
+/** A deck riffled k times here in Node, with a fixed seed: the deck someone sends. */
+function sentDeck(k: number, seed: number) {
+  const rng = seeded(seed);
+  let deck = freshDeck();
+  for (let i = 0; i < k; i++) deck = riffle(deck, rng).deck;
+  return deck;
+}
+
+/** A deck link opens that exact deck, keeps it on reload, riffles on from it, and gives way to a new deck. */
+async function linkFlow(label: string, opts: Opts) {
+  const deck = sentDeck(7, 1992);
+  const frag = toFragment(deck, 7);
+  assert.ok(frag.length - 2 <= 40, "the order takes more than 40 characters");
+  const browser = await launch();
+  const { page, context, seen } = await openPage(browser, label, { ...opts, path: `/#${frag}` });
+  await check(label, async () => {
+    const s = await checkShown(page, 7, true);
+    assert.deepEqual(s.deck, deck, "the page didn't open the sent deck");
+    assert.equal(s.rising, risingSequences(deck));
+    assert.equal(await page.locator("#line").textContent(), "Someone shuffled this deck 7 times. It has almost certainly never existed before.");
+    const [t, b, own] = [await page.locator("#table").boundingBox(), await page.locator("#riffle").boundingBox(), await page.locator("#own").boundingBox()];
+    assert.ok(t.y + t.height <= opts.height && b.y + b.height <= opts.height, "the deck and Riffle are on the first screen");
+    assert.ok(own.y + own.height <= opts.height, "Start your own deck is on the first screen");
+    await shot(page, `${label}-shared.png`);
+    await shotFull(page, `${label}-shared-full.png`);
+
+    // A reload keeps it.
+    await page.reload({ waitUntil: "load" });
+    assert.deepEqual((await checkShown(page, 7, true)).deck, deck, "a reload lost the deck");
+
+    // Riffling it carries on from it: riffle 8 of the same deck, now this visitor's own.
+    const history = await page.evaluate(() => history.length);
+    await (opts.phone ? page.tap("#riffle") : page.click("#riffle"));
+    const after = await checkShown(page, 8, false);
+    assert.notDeepEqual(after.deck, deck, "the riffle didn't move the deck");
+    assert.equal(await page.evaluate(() => history.length), history, "a riffle added a history entry");
+    await settle(page);
+
+    // Start your own deck: back to a new deck, with nothing in the address.
+    await page.goto(new URL(`/#${toFragment(sentDeck(3, 7), 3)}`, base).href, { waitUntil: "load" });
+    await page.reload({ waitUntil: "load" });
+    await checkShown(page, 3, true);
+    assert.equal(await page.locator("#line").textContent(), "Someone shuffled this deck 3 times. Still very ordered.");
+    await (opts.phone ? page.tap("#own") : page.click("#own"));
+    await checkShown(page, 0);
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "riffle", "focus after Start your own deck");
+    await settle(page);
+
+    // Another deck's link pasted into the same tab only changes the fragment: the page shows it.
+    await page.evaluate((f) => { location.hash = f; }, toFragment(deck, 7));
+    await page.waitForFunction(() => window.__deckprint.fromLink(), null, { timeout: 3000 });
+    assert.deepEqual((await checkShown(page, 7, true)).deck, deck);
+    await checkNothingStored(page, context);
+    console.log(`${label}: the sent deck opened, kept on reload, riffled on to 8, gave way to a new deck`);
+  });
+  checkNetwork(label, seen);
+  await context.close();
+  await browser.close();
+}
+
+/** Broken or tampered fragments: a new deck, quietly, with the fragment gone and nothing printed. */
+async function brokenLinks(label: string) {
+  const order = encodeOrder(sentDeck(7, 5));
+  const three = [...freshDeck().slice(34), ...freshDeck().slice(17, 34), ...freshDeck().slice(0, 17)];
+  const bad = [
+    `7.${order.slice(1)}`, // too short
+    `7.${order}A`, // too long
+    `7.${order.slice(1)}*`, // a character outside the alphabet
+    `7.${"_".repeat(38)}`, // past 52!
+    `0.${order}`, // no riffles
+    `1.${encodeOrder(three)}`, // three rising sequences from one riffle
+    `hello`,
+    `7.${order}<img src=x onerror=alert(1)>`,
+  ];
+  const browser = await launch();
+  const { page, context, seen } = await openPage(browser, label, { width: 390, height: 844, scheme: "light", phone: true });
+  await check(label, async () => {
+    for (const f of bad) {
+      await page.goto(new URL(`/#${f}`, base).href, { waitUntil: "load" });
+      await page.reload({ waitUntil: "load" }); // a fresh load, not just a hash change
+      await checkShown(page, 0);
+      assert.equal(await page.locator("#own").isVisible(), false);
+      assert.equal(await page.locator("#line").textContent(), "A new deck, in order.", `for #${f}`);
+    }
+    // And a good link after all that still opens.
+    await page.goto(new URL(`/#7.${order}`, base).href, { waitUntil: "load" });
+    await page.reload({ waitUntil: "load" });
+    await checkShown(page, 7, true);
+    await page.tap("#riffle");
+    await checkShown(page, 8);
+    console.log(`${label}: ${bad.length} broken or tampered fragments opened a new deck quietly`);
+  });
+  checkNetwork(label, seen);
+  await context.close();
+  await browser.close();
+}
+
+// --- sharing ----------------------------------------------------------------------------------------
+
+/** A PNG's width and height, from its header. */
+const pngSize = (b: Buffer) => {
+  assert.equal(b.toString("latin1", 1, 4), "PNG", "not a PNG");
+  return [b.readUInt32BE(16), b.readUInt32BE(20)];
+};
+
+/** Reads the picture's strip back, one pixel at each band's middle, against the cards' own colours. */
+async function checkPicture(page, bytes: Buffer, deck: number[]) {
+  assert.deepEqual(pngSize(bytes), [PICTURE.width, PICTURE.height]);
+  const edges = bandEdges(52, PICTURE.strip.x, PICTURE.strip.w);
+  const mids = edges.slice(0, 52).map((e, i) => Math.floor((e + edges[i + 1]) / 2));
+  const y = PICTURE.strip.y + Math.floor(PICTURE.strip.h / 2);
+  const off = await page.evaluate(
+    async ({ bytes, mids, y, deck }) => {
+      const img = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: "image/png" }));
+      const c = new OffscreenCanvas(img.width, img.height);
+      const g = c.getContext("2d");
+      g.drawImage(img, 0, 0);
+      // Each card's colour as a canvas paints it: the --card the page gives its strip band.
+      const colour = (css: string) => {
+        const p = new OffscreenCanvas(1, 1).getContext("2d");
+        p.fillStyle = css;
+        p.fillRect(0, 0, 1, 1);
+        return [...p.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+      };
+      const bands = [...document.querySelectorAll("#table .card")].map((e) => (e as HTMLElement).style.getPropertyValue("--card"));
+      let worst = 0;
+      mids.forEach((x, i) => {
+        const got = [...g.getImageData(x, y, 1, 1).data.slice(0, 3)];
+        const want = colour(bands[deck[i]]);
+        worst = Math.max(worst, ...got.map((v, j) => Math.abs(v - want[j])));
+      });
+      return worst;
+    },
+    { bytes: [...bytes], mids, y, deck },
+  );
+  assert.ok(off <= 3, `the picture's strip is off the deck's colours by up to ${off}`);
+}
+
+/** Share with a share sheet: the link and a PNG of this deck go to it, and nothing is copied or said. */
+async function shareSheetFlow(label: string, opts: Opts) {
+  const browser = await launch();
+  const { page, context, seen } = await openPage(browser, label, { ...opts, webShare: true });
+  await check(label, async () => {
+    assert.equal(await page.locator("#share").isVisible(), false, "Share before the first riffle");
+    for (let k = 1; k <= 7; k++) {
+      await (opts.phone ? page.tap("#riffle") : page.click("#riffle"));
+      await checkShown(page, k);
+    }
+    await settle(page);
+    const s = await state(page);
+    await page.locator("#share").scrollIntoViewIfNeeded();
+    await shot(page, `${label}-share-button.png`);
+    await (opts.phone ? page.tap("#share") : page.click("#share"));
+    await page.waitForFunction(() => (window as any).__shared?.length === 1, null, { timeout: 5000 });
+    const [sent] = await page.evaluate(() => (window as any).__shared);
+    assert.equal(sent.url, await page.evaluate(() => location.href), "the shared link isn't the page's address");
+    assert.deepEqual(fromFragment(new URL(sent.url).hash), { deck: s.deck, riffles: 7 }, "the shared link isn't this deck");
+    assert.equal(sent.title, "Deckprint");
+    assert.equal(sent.text, "I riffled this deck 7 times. It has almost certainly never existed before.");
+    assert.equal(sent.files.length, 1, "no picture handed to the share sheet");
+    assert.equal(sent.files[0].isFile, true);
+    assert.equal(sent.files[0].type, "image/png");
+    assert.equal(sent.files[0].name, "deckprint-7-riffles.png");
+    const png = Buffer.from(sent.files[0].bytes);
+    writeFileSync(join(out, `${label}-share.png`), png);
+    await checkPicture(page, png, s.deck);
+    assert.equal(await page.locator("#share-note").textContent(), "", "the page spoke after the share sheet");
+    assert.equal(await page.locator("#download-row").isVisible(), false);
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "", "the link was copied as well");
+    await checkNothingStored(page, context);
+    console.log(`${label}: the share sheet got this deck's link and a ${png.length}-byte PNG of its strip`);
+  });
+  checkNetwork(label, seen);
+  await context.close();
+  await browser.close();
+}
+
+/** Share with no share sheet: the link is copied and said so, and the PNG downloads from a link. */
+async function copyFlow(label: string, opts: Opts) {
+  const browser = await launch();
+  const { page, context, seen } = await openPage(browser, label, opts);
+  await check(label, async () => {
+    await page.evaluate(() => navigator.clipboard.writeText(""));
+    for (let k = 1; k <= 3; k++) {
+      await (opts.phone ? page.tap("#riffle") : page.click("#riffle"));
+      await checkShown(page, k);
+    }
+    await settle(page);
+    const s = await state(page);
+    await (opts.phone ? page.tap("#share") : page.click("#share"));
+    await page.waitForFunction(() => document.querySelector("#share-note")?.textContent !== "", null, { timeout: 5000 });
+    assert.equal(await page.locator("#share-note").textContent(), "Link copied. Whoever opens it sees this exact deck.");
+    assert.match(await page.locator("#share-note").getAttribute("class"), /\bbl-message\b.*\bbl-message--ok\b/);
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    assert.equal(copied, await page.evaluate(() => location.href));
+    assert.deepEqual(fromFragment(new URL(copied).hash), { deck: s.deck, riffles: 3 }, "the copied link isn't this deck");
+    assert.ok(await page.locator("#download").isVisible(), "no way to download the picture");
+    await page.locator("#download-row").scrollIntoViewIfNeeded();
+    await shot(page, `${label}-copied.png`);
+    const [download] = await Promise.all([page.waitForEvent("download"), opts.phone ? page.tap("#download") : page.click("#download")]);
+    assert.equal(download.suggestedFilename(), "deckprint-3-riffles.png");
+    const file = join(out, `${label}-download.png`);
+    await download.saveAs(file);
+    await checkPicture(page, readFileSync(file), s.deck);
+    // The link opens the same deck in a new tab.
+    const other = await context.newPage();
+    await other.goto(copied, { waitUntil: "load" });
+    assert.deepEqual((await checkShown(other, 3, true)).deck, s.deck, "the copied link opened another deck");
+    await other.close();
+    // A riffle makes the picture and the message stale: both go.
+    await (opts.phone ? page.tap("#riffle") : page.click("#riffle"));
+    await checkShown(page, 4);
+    assert.equal(await page.locator("#share-note").textContent(), "");
+    assert.equal(await page.locator("#download-row").isVisible(), false);
+    await checkNothingStored(page, context);
+    console.log(`${label}: the link was copied and confirmed, and the PNG of its strip downloaded`);
+  });
+  checkNetwork(label, seen);
   await context.close();
   await browser.close();
 }
@@ -409,6 +696,14 @@ async function analyticsRun(label: string, dnt: string | null) {
     await page.click("#reset");
     for (let i = 0; i < 8; i++) await page.click("#riffle");
     assert.equal(await page.evaluate(() => window.__deckprint.riffles()), 8);
+    const order = (await page.evaluate(() => location.hash)).split(".")[1];
+    if (!dnt) {
+      // No share sheet here, and no clipboard on a plain http address: Share falls back to the copy path.
+      await page.click("#share");
+      await page.waitForSelector("#download", { state: "visible" });
+      const [dl] = await Promise.all([page.waitForEvent("download"), page.click("#download")]);
+      await dl.cancel().catch(() => {});
+    }
     if (dnt) {
       await page.waitForTimeout(1500);
       assert.equal(r.scripts, 0, "the page fetched the analytics script under Do Not Track");
@@ -417,10 +712,10 @@ async function analyticsRun(label: string, dnt: string | null) {
       return;
     }
     await page.waitForFunction(() => performance.getEntriesByType("resource").some((e) => e.name.endsWith("/analytics/v1.js")), null, { timeout: 8000 });
-    const want = ["$pageview {}", "play_finished {}", "play_started {}"];
+    const want = ['$pageview {}', 'deck_shared {"method":"copy"}', 'deck_shared {"method":"download"}', "play_finished {}", "play_started {}"];
     const ours = (e) => Object.fromEntries(Object.entries(e.properties ?? {}).filter(([k]) => !k.startsWith("$") && !["token", "distinct_id", "project"].includes(k)));
     const deadline = Date.now() + 10000;
-    while (r.events.length < 3 && Date.now() < deadline) await page.waitForTimeout(250);
+    while (r.events.length < want.length && Date.now() < deadline) await page.waitForTimeout(250);
     await page.waitForTimeout(1500); // anything sent twice would arrive by now
     const seen = r.events.map((e) => `${e.event} ${JSON.stringify(ours(e))}`).sort();
     assert.deepEqual(seen, want, `sent ${seen.join(", ")}`);
@@ -429,6 +724,8 @@ async function analyticsRun(label: string, dnt: string | null) {
       assert.equal(e.properties?.$cookieless_mode, true, `${e.event} isn't cookieless`);
     }
     for (const body of r.bodies) assert.ok(body.length < 8000, `an analytics request of ${body.length} bytes`);
+    // The deck in the address never reaches analytics.
+    assert.ok(!JSON.stringify(r.events).includes(order), "the deck's order went to analytics");
     assert.equal((await ctx.cookies()).length, 0, "analytics set a cookie");
     const stored = await page.evaluate(() => ({ local: localStorage.length, session: sessionStorage.length }));
     assert.deepEqual(stored, { local: 0, session: 0 }, "analytics wrote to storage");
@@ -447,6 +744,13 @@ await playFlow("phone-dark", { ...PHONE, scheme: "dark" });
 await playFlow("laptop-light", { ...LAPTOP, scheme: "light" });
 await playFlow("laptop-dark", { ...LAPTOP, scheme: "dark" });
 await keyboardFlow("keyboard-laptop-light");
+await linkFlow("link-phone-light", { ...PHONE, scheme: "light" });
+await linkFlow("link-laptop-dark", { ...LAPTOP, scheme: "dark" });
+await brokenLinks("broken-links");
+await shareSheetFlow("share-sheet-phone-light", { ...PHONE, scheme: "light" });
+await shareSheetFlow("share-sheet-laptop-dark", { ...LAPTOP, scheme: "dark" });
+await copyFlow("copy-phone-dark", { ...PHONE, scheme: "dark" });
+await copyFlow("copy-laptop-light", { ...LAPTOP, scheme: "light" });
 await reducedFlow("reduced-motion-phone-light");
 await likesQuiet("down");
 await likesQuiet("slow");
