@@ -6,6 +6,8 @@
 
 A deck of 52 cards lies fanned out, coloured as a smooth rainbow by where each card starts. Swipe it, click it or press Space, and it riffles: the deck splits in two and the halves fall back together. The rainbow breaks into a few long runs, then into more, and after seven riffles the colour strip looks like static. By then the deck is in an order that has almost certainly never existed before: there are 52! ≈ 8×10⁶⁷ of them.
 
+The address always holds your deck. Share it, and whoever opens the link sees that exact deck, its riffle count and its rising sequences, and can riffle it on or start their own. Where the browser has a share sheet, the link goes with a picture of the deck's colour strip; otherwise the link is copied and the picture is there to download.
+
 ## Why it exists
 
 Everyone has heard that seven shuffles make a deck random, and that a shuffled deck is probably unique. Deckprint lets you do the shuffles yourself and watch both happen. The page counts your riffles, the deck's rising sequences, and how far the deck still is from random, from the table in Bayer and Diaconis's 1992 paper, ["Trailing the dovetail shuffle to its lair"](https://www.stat.berkeley.edu/~aldous/157/Papers/bayer_diaconis.pdf).
@@ -16,13 +18,16 @@ Everyone has heard that seven shuffles make a deck random, and that a shuffled d
 |---|---|
 | `src/core/riffle.ts` | The **Gilbert–Shannon–Reeds riffle**: cut the deck by Binomial(52, ½), then drop cards from each half with probability proportional to the cards it has left. Also counts **rising sequences**, the runs of cards still in their first order. |
 | `src/core/randomness.ts` | The **total variation distance** from random after k riffles: Bayer and Diaconis's table for k = 1…10, and their exact formula past that. The tests work the formula out with BigInt and check it against the table. |
-| `src/core/words.ts` | The one plain line under the Riffle button ("Riffles: 1. Still very ordered."). |
+| `src/core/words.ts` | The one plain line under the Riffle button ("Riffles: 1. Still very ordered."), the line for a deck from a link ("Someone shuffled this deck 7 times."), and the words that go with a shared deck. |
+| `src/core/link.ts` | **Your deck in a link.** The order as a Lehmer code: one number below 52!, written in 38 URL-safe characters, after the riffle count (`#7.Kd3…`). It lives in the address's fragment, which browsers never send to a server. Anything that isn't a deck (wrong length, a stray character, a number past 52!, or more rising sequences than its riffles could make) reads as no deck, and the page quietly starts a new one. The tests round-trip 10,000 random orders. |
+| `src/core/share.ts` | **Share:** the share sheet gets the link, a line and the picture, if it takes files; without one, or if it refuses, the link is copied. Closing the sheet is no failure. |
+| `src/core/picture.ts`, `src/ui/picture.ts` | The share picture, 1200 × 630, drawn on a canvas on the visitor's device: the riffle count, the strip in the deck's order and the address, in the theme's colours. |
 | `src/core/gesture.ts` | A tap riffles when it lifts; a swipe riffles as soon as it has moved 18 px. The deck takes every touch itself, so a swipe never scrolls the page. |
-| `src/ui/deck.ts` | Draws the 52 cards in CSS and plays each riffle as a split and an interleave, one Web Animation per card. Under reduced motion the cards just move. |
+| `src/ui/deck.ts` | Draws the 52 cards in CSS and plays each riffle as a split and an interleave, one Web Animation per card. Under reduced motion the cards just move. A deck from a link is laid out as it is, with no motion. |
 | `src/core/likes.ts` | The like heart, from the lab hub's like counts. Hidden until the count loads. |
-| `src/analytics*.ts` | Counts page views, a first riffle and a deck riffled seven times through the lab's shared analytics script, with no cookies. The [privacy note](https://lab.brightloopapps.com/privacy) lists what's counted. |
+| `src/analytics*.ts` | Counts page views, a first riffle, a deck riffled seven times and how a deck was shared (share sheet, copied link or downloaded picture) through the lab's shared analytics script, with no cookies. The [privacy note](https://lab.brightloopapps.com/privacy) lists what's counted. |
 
-The riffle uses the browser's own random numbers (`crypto.getRandomValues`). Nothing about the deck leaves the page.
+The riffle uses the browser's own random numbers (`crypto.getRandomValues`). The deck goes nowhere but the address's fragment and the links and pictures you choose to send: nothing is uploaded, and the analytics script drops the fragment from the address it counts.
 
 ## Run it
 
@@ -43,7 +48,7 @@ npm runs no dependency's install script unless `allowScripts` in `package.json` 
 
 ### Playtest
 
-`tests/playtest.ts` riffles the deck in a real browser against a running build, at phone and laptop sizes in light and dark, and saves screenshots to `playtest-out/`. It checks that the first swipe, click or Space riffles at once, that swiping the deck doesn't scroll the page, that reduced motion is respected and that playing stores nothing. The like API and the analytics service are stood in for, never the live ones. It uses Brave by default; set `PLAYTEST_BROWSER` to another Chromium-based browser's executable.
+`tests/playtest.ts` riffles the deck in a real browser against a running build, at phone and laptop sizes in light and dark, and saves screenshots to `playtest-out/`. It checks that the first swipe, click or Space riffles at once, that swiping the deck doesn't scroll the page, that reduced motion is respected and that playing stores nothing. It opens deck links (and broken ones), reloads them and riffles them on, and shares a deck both ways: to a stand-in share sheet, and by a copied link and a downloaded picture, reading each picture's strip back against the deck. The like API, the analytics service, the share sheet and the clipboard are stood in for, never the real ones. It uses Brave by default; set `PLAYTEST_BROWSER` to another Chromium-based browser's executable.
 
 ```sh
 npm run build && npx vite preview --port 4173 --strictPort   # in one terminal
@@ -56,10 +61,10 @@ node tests/playtest.ts http://localhost:4173                 # in another
 - **Playwright**: the playtest and the share image.
 - **Cloudflare Workers** (static assets): hosting. There is no server code.
 
-On 24 Dec 2026 the page's script was 4.6 KB gzipped.
+On 24 Dec 2026 the page's script was 6.8 KB gzipped.
 
 ## Status
 
-The first slice: the deck, the riffle and the readout. A link that holds your deck's exact order, so a friend can open the same deck, comes next. MIT licence. See [`LICENSE`](LICENSE).
+The second slice: the deck, the riffle and the readout, plus your deck in a link, a "check my deck" view for a deck someone sent, and sharing it with a picture of its strip. An overhand-shuffle mode and a "how many riffles?" challenge may come next. MIT licence. See [`LICENSE`](LICENSE).
 
 Made by [Erik Pahor](https://github.com/MuteMuty) at [BrightLoop Lab](https://lab.brightloopapps.com).

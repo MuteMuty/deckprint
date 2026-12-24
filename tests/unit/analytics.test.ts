@@ -30,9 +30,9 @@ test("Do Not Track (either spelling) and Global Privacy Control opt out", () => 
   assert.equal(shouldLoad("deckprint.brightloopapps.com", { doNotTrack: "1" }, {}), false);
 });
 
-test("the allow-list: a pageview, the first riffle and a deck riffled seven times, with no properties", () => {
+test("the allow-list: a pageview, the first riffle, a deck riffled seven times, and how a deck was shared", () => {
   assert.equal(PROJECT, "deckprint");
-  assert.deepEqual(EVENTS, { $pageview: {}, play_started: {}, play_finished: {} });
+  assert.deepEqual(EVENTS, { $pageview: {}, play_started: {}, play_finished: {}, deck_shared: { method: ["share", "copy", "download"] } });
 });
 
 test("play_started on the first riffle and play_finished at seven, each once per page load, resets included", () => {

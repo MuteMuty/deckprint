@@ -22,7 +22,8 @@ test("lab.json names the worker, its commands and the smoke path", () => {
   const lab = JSON.parse(read("lab.json"));
   assert.equal(lab.name, "deckprint");
   assert.equal(lab.worker, "deckprint");
-  assert.equal(lab.url, "https://deckprint.brightloopapps.com");
+  // The preview's address until launch day, then the launch address.
+  assert.match(lab.url, /^https:\/\/deckprint\.(brightloopapps\.com|erko-erka1\.workers\.dev)$/);
   assert.equal(lab.commands.deploy, "npm run check && npx wrangler deploy");
   for (const k of ["install", "test", "build", "serve", "playtest"]) assert.ok(lab.commands[k], k);
   assert.deepEqual(lab.smoke, ["/"]);
@@ -80,12 +81,21 @@ test("the shared chrome: nav back to the Lab with Deckprint's own mark, the foot
   assert.match(read("404.html"), /<meta name="robots" content="noindex" \/>/);
 });
 
-test("the controls are design-system parts: Riffle is the bl-toy-button, New deck a bl-link", () => {
+test("the controls are design-system parts: Riffle the bl-toy-button, Share the readout's one bl-button, the rest bl-links", () => {
   const page = read("index.html");
   assert.match(page, /<button id="riffle" class="bl-toy-button[^"]*" type="button">Riffle<\/button>/);
   assert.match(page, /<button id="reset" class="bl-link[^"]*" type="button">New deck<\/button>/);
+  assert.match(page, /<button id="own" class="bl-link[^"]*" type="button"[^>]*>Start your own deck<\/button>/);
+  assert.match(page, /<button id="share" class="bl-button[^"]*" type="button"[^>]*>Share this deck<\/button>/);
+  assert.match(page, /<a id="download" class="bl-link[^"]*"[^>]*>Download the picture<\/a>/);
+  assert.match(page, /<p id="share-note" class="bl-message[^"]*" role="status"/);
   assert.equal(page.match(/bl-toy-button"|bl-toy-button /g)?.length, 1, "one toy button");
-  assert.doesNotMatch(page, /class="bl-button/, "no second main button");
+  assert.equal(page.match(/class="bl-button/g)?.length, 1, "one bl-button");
+  const readout = page.slice(page.indexOf('<section class="readout"'), page.indexOf("</section>", page.indexOf('<section class="readout"')));
+  assert.match(readout, /id="share"/, "Share sits in the readout, away from the Riffle button");
+  // Every hover rule of Deckprint's own is for pointers that hover.
+  const css = read("src/style.css").replace(/@media \(hover: hover\) \{(?:[^{}]*\{[^}]*\})*\s*\}/g, "");
+  assert.doesNotMatch(css, /:hover/, "a :hover outside @media (hover: hover)");
 });
 
 test("the page links the source of its randomness figure, and the deck never scrolls the page", () => {

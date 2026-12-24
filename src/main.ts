@@ -5,11 +5,14 @@ import "./_bl/theme.css";
 import "./style.css";
 import { cryptoRng, freshDeck, riffle, risingSequences } from "./core/riffle.ts";
 import { distance } from "./core/randomness.ts";
-import { RANDOM_AT, distanceText, line } from "./core/words.ts";
+import { RANDOM_AT, distanceText, line, shareText, sharedLine } from "./core/words.ts";
 import { cardColour } from "./core/colour.ts";
 import { Gesture } from "./core/gesture.ts";
 import { DeckView } from "./ui/deck.ts";
 import { Likes, likeLabel, shortCount } from "./core/likes.ts";
+import { MAX_RIFFLES, fromFragment, toFragment } from "./core/link.ts";
+import { copyMessage, shareDeck } from "./core/share.ts";
+import { loadPictureFont, pictureFile } from "./ui/picture.ts";
 import { loadAnalytics, track } from "./analytics.ts";
 import { EVENTS, PROJECT, PlayEvents } from "./analytics-events.ts";
 
@@ -18,12 +21,25 @@ const $ = <T extends HTMLElement>(sel: string): T => document.querySelector<T>(s
 const rng = cryptoRng();
 let deck = freshDeck();
 let riffles = 0;
+/** The deck came from someone's link and hasn't been riffled here yet: the "check my deck" view. */
+let fromLink = false;
+
+// A deck in the address (core/link.ts): opened from a link, or this page reloaded. The tab's own history
+// entry remembers a deck riffled here (OWN), so a reload keeps it as the visitor's own, not someone else's.
+// A fragment that isn't a deck is dropped quietly, and the page starts a new deck.
+const OWN = { deckprint: "own" };
+const opened = fromFragment(location.hash);
+if (opened) {
+  ({ deck, riffles } = opened);
+  fromLink = (history.state as typeof OWN | null)?.deckprint !== OWN.deckprint;
+} else if (location.hash) clearAddress();
 
 const table = $("#table");
-const view = new DeckView(table, deck);
+const view = new DeckView(table, freshDeck());
+view.place(deck);
 const riffleBtn = $<HTMLButtonElement>("#riffle");
 const strip = $("#strip");
-const stripCells = deck.map((card) => {
+const stripCells = freshDeck().map((card) => {
   const s = document.createElement("span");
   s.style.setProperty("--card", cardColour(card));
   return s;
@@ -31,13 +47,18 @@ const stripCells = deck.map((card) => {
 const events = new PlayEvents((name) => {
   try { track(name); } catch {}
 });
+const shared = (method: "share" | "copy" | "download") => {
+  try { track("deck_shared", { method }); } catch {}
+};
 
 // --- what the page says about the deck ----------------------------------------------------
 
 function show(): void {
   const rising = risingSequences(deck);
   const d = distance(riffles);
-  $("#line").textContent = line(riffles);
+  $("#line").textContent = fromLink ? sharedLine(riffles) : line(riffles);
+  $("#own-row").hidden = !fromLink;
+  document.body.toggleAttribute("data-from-link", fromLink);
   $("#riffles").textContent = String(riffles);
   $("#rising").textContent = String(rising);
   $("#distance").textContent = distanceText(riffles);
@@ -51,7 +72,33 @@ function show(): void {
   strip.setAttribute("aria-label", riffles === 0 ? "The deck's colours in order: a smooth rainbow." : `The deck's colours in order, broken into ${rising} ${rising === 1 ? "run" : "runs"}.`);
   $("#seven").hidden = riffles < RANDOM_AT;
   document.body.dataset.riffles = String(Math.min(riffles, RANDOM_AT));
+  $("#share").hidden = riffles < 1;
+  $("#share-about").hidden = riffles < 1;
+  forgetPicture();
 }
+
+// --- the deck in the address -------------------------------------------------------------
+// The fragment (after the #) never reaches a server. Each riffle replaces the address rather than adding
+// to the history, so Back leaves the page instead of stepping through riffles.
+
+function clearAddress(): void {
+  history.replaceState(null, "", location.pathname + location.search);
+}
+
+function writeAddress(): void {
+  if (riffles < 1) clearAddress();
+  else if (riffles <= MAX_RIFFLES) history.replaceState(OWN, "", `#${toFragment(deck, riffles)}`);
+}
+
+// Another deck's link pasted into this tab changes only the fragment, so the page doesn't reload: show it.
+addEventListener("hashchange", () => {
+  const next = fromFragment(location.hash);
+  if (!next || (next.riffles === riffles && next.deck.every((c, i) => c === deck[i]))) return;
+  ({ deck, riffles } = next);
+  fromLink = true;
+  view.place(deck);
+  show();
+});
 
 // --- riffling -----------------------------------------------------------------------------
 
@@ -60,9 +107,12 @@ function doRiffle(): void {
   const r = riffle(before, rng);
   deck = r.deck;
   riffles++;
+  // A deck from a link riffles on from where it was: from here on it's this visitor's deck.
+  fromLink = false;
   riffleBtn.classList.remove("bl-toy-button--invited");
   view.riffle(before, r);
   show();
+  writeAddress();
   events.riffled(riffles);
 }
 
@@ -70,12 +120,63 @@ function reset(): void {
   const before = deck;
   deck = freshDeck();
   riffles = 0;
+  fromLink = false;
   view.reset(before, deck);
   show();
+  writeAddress();
 }
 
 riffleBtn.addEventListener("click", doRiffle);
 $("#reset").addEventListener("click", reset);
+$("#own").addEventListener("click", () => {
+  reset();
+  riffleBtn.focus();
+});
+
+// --- sharing -------------------------------------------------------------------------------
+// The share sheet gets the link and the strip's picture; without one, the link is copied and the picture
+// offered as a download. The picture is drawn on this device (ui/picture.ts) and goes only where it's sent.
+
+const shareNote = $("#share-note");
+const downloadRow = $("#download-row");
+const download = $<HTMLAnchorElement>("#download");
+let pictureUrl = "";
+
+/** The deck has changed: what was said about sharing the last one, and its picture, no longer apply. */
+function forgetPicture(): void {
+  shareNote.textContent = "";
+  shareNote.classList.remove("bl-message--ok", "bl-message--error");
+  downloadRow.hidden = true;
+  download.removeAttribute("href");
+  if (pictureUrl) URL.revokeObjectURL(pictureUrl);
+  pictureUrl = "";
+}
+
+$("#share").addEventListener("click", async () => {
+  if (riffles < 1) return;
+  forgetPicture();
+  // Everything up to the share sheet happens at once, so it still counts as the visitor's tap.
+  const file = pictureFile(deck, riffles);
+  const url = `${location.origin}${location.pathname}#${toFragment(deck, Math.min(riffles, MAX_RIFFLES))}`;
+  const outcome = await shareDeck(
+    {
+      share: typeof navigator.share === "function" ? (data) => navigator.share(data) : undefined,
+      canShare: typeof navigator.canShare === "function" ? (data) => navigator.canShare(data) : undefined,
+      copy: navigator.clipboard ? (text) => navigator.clipboard.writeText(text) : undefined,
+    },
+    { url, title: "Deckprint", text: shareText(riffles), file },
+  );
+  if (outcome.method === "cancelled") return;
+  shared(outcome.method);
+  if (outcome.method === "share") return;
+  shareNote.textContent = copyMessage(outcome.copied);
+  shareNote.classList.add(outcome.copied ? "bl-message--ok" : "bl-message--error");
+  pictureUrl = URL.createObjectURL(file);
+  download.href = pictureUrl;
+  download.download = file.name;
+  downloadRow.hidden = false;
+});
+download.addEventListener("click", () => shared("download"));
 
 // A tap, click or swipe on the deck. The table takes every touch itself (touch-action: none in
 // style.css), so a swipe across it riffles and never scrolls the page.
@@ -138,6 +239,7 @@ likeBtn.addEventListener("click", () => {
 // --- start up ------------------------------------------------------------------------
 
 show();
+loadPictureFont();
 void likes.load();
 loadAnalytics(PROJECT, EVENTS);
 
@@ -149,5 +251,6 @@ Object.defineProperty(window, "__deckprint", {
     drawn: () => view.order(),
     rising: () => risingSequences(deck),
     animating: () => view.animating,
+    fromLink: () => fromLink,
   }),
 });

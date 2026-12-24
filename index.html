@@ -46,6 +46,8 @@
           <button id="riffle" class="bl-toy-button bl-toy-button--invited" type="button">Riffle</button>
         </div>
         <p id="line" class="line" role="status" aria-live="polite">A new deck, in order.</p>
+        <!-- A deck opened from someone's link (core/link.ts): the way back to a deck of your own. -->
+        <p id="own-row" class="own-row" hidden><button id="own" class="bl-link plain-link" type="button">Start your own deck</button></p>
       </section>
 
       <section class="readout" aria-label="How shuffled the deck is">
@@ -60,7 +62,7 @@
             <span id="meter-fill" class="meter-fill"></span>
           </div>
           <div class="meter-ends" aria-hidden="true"><span>Ordered</span><span>Random</span></div>
-          <p class="note">Distance from random: <strong id="distance" class="distance">1.000</strong>, from <a id="source" href="https://www.stat.berkeley.edu/~aldous/157/Papers/bayer_diaconis.pdf" rel="noopener">Bayer &amp; Diaconis (1992)</a>, table 1.</p>
+          <p class="note">Distance from random: <strong id="distance" class="distance">1.000</strong>, from <a id="source" href="https://www.stat.berkeley.edu/~aldous/157/Papers/bayer_diaconis.pdf" rel="noopener">Bayer &amp; Diaconis (1992)</a>, table 1.<span id="seven" class="seven" hidden> By their measure, seven riffles makes a deck of 52 random.</span></p>
         </div>
 
         <figure class="strip-fig">
@@ -68,9 +70,17 @@
           <figcaption class="note">The deck's order, top card on the left, each card in the colour of its first place.</figcaption>
         </figure>
 
-        <p id="seven" class="seven" hidden>Seven riffles makes a deck of 52 random (<a href="https://www.stat.berkeley.edu/~aldous/157/Papers/bayer_diaconis.pdf" rel="noopener">Bayer &amp; Diaconis, 1992</a>).</p>
-
-        <p class="reset-row"><button id="reset" class="bl-link reset" type="button">New deck</button></p>
+        <!-- Share appears after the first riffle. The link holds the deck itself (core/link.ts), and the picture
+             is drawn here (ui/picture.ts): nothing is uploaded. -->
+        <div class="share">
+          <p class="actions">
+            <button id="share" class="bl-button" type="button" hidden>Share this deck</button>
+            <button id="reset" class="bl-link plain-link" type="button">New deck</button>
+          </p>
+          <p id="share-about" class="note share-about" hidden>The link itself holds the deck's order, and the picture is drawn on your device. Nothing is uploaded.</p>
+          <p id="share-note" class="bl-message share-note" role="status" aria-live="polite"></p>
+          <p id="download-row" class="download-row" hidden><a id="download" class="bl-link" download="deckprint.png">Download the picture</a></p>
+        </div>
       </section>
 
       <!-- The like heart. Hidden until the counts load from the lab hub (see core/likes.ts). -->

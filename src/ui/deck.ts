@@ -39,8 +39,9 @@ export class DeckView {
   private readonly cards: HTMLElement[];
   private running: Animation[] = [];
 
+  /** The cards, kept by card (its first place), laid out in the deck's order: a new deck or one from a link. */
   constructor(el: HTMLElement, deck: readonly number[]) {
-    this.cards = deck.map((card) => {
+    this.cards = deck.map((_, card) => {
       const c = document.createElement("span");
       c.className = "card";
       c.style.setProperty("--card", cardColour(card, deck.length));
@@ -55,8 +56,8 @@ export class DeckView {
     return this.running.some((a) => a.playState === "running");
   }
 
-  /** Every card straight to its place in the fan, with no motion. */
-  private place(deck: readonly number[]): void {
+  /** Every card straight to its place in the fan, with no motion: a deck that arrives from a link. */
+  place(deck: readonly number[]): void {
     this.stop();
     deck.forEach((card, i) => this.set(card, i, fanPose(i, deck.length)));
   }
