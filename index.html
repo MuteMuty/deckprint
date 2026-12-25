@@ -42,8 +42,13 @@
         <div class="table-wrap">
           <div id="table" class="table" aria-hidden="true"></div>
         </div>
+        <!-- Riffle, and beside it Mute for the riffle's sound (ui/sound.ts), for this page load only. -->
         <div class="controls">
           <button id="riffle" class="bl-toy-button bl-toy-button--invited" type="button">Riffle</button>
+          <button id="mute" class="bl-link plain-link mute" type="button" aria-pressed="false">
+            <svg class="icon speaker" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path class="cone" d="M2.5 6H5l3.5-3v10L5 10H2.5z" /><path class="waves" d="M10.6 5.6a3.4 3.4 0 0 1 0 4.8M12.4 3.8a6 6 0 0 1 0 8.4" /><path class="cross" d="M10.5 6.2l3.6 3.6M14.1 6.2l-3.6 3.6" /></svg>
+            Mute
+          </button>
         </div>
         <p id="line" class="line" role="status" aria-live="polite">A new deck, in order.</p>
         <!-- A deck opened from someone's link (core/link.ts): the way back to a deck of your own. -->

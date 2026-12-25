@@ -5,13 +5,14 @@ import "./_bl/theme.css";
 import "./style.css";
 import { cryptoRng, freshDeck, riffle, risingSequences } from "./core/riffle.ts";
 import { distance } from "./core/randomness.ts";
-import { RANDOM_AT, distanceText, line, shareText, sharedLine } from "./core/words.ts";
+import { RANDOM_AT, distanceText, judgedRiffles, line, shareText, sharedLine } from "./core/words.ts";
 import { cardColour } from "./core/colour.ts";
 import { Gesture } from "./core/gesture.ts";
-import { DeckView } from "./ui/deck.ts";
+import { DeckView, reducedMotion } from "./ui/deck.ts";
+import { RiffleSound } from "./ui/sound.ts";
 import { Likes, likeLabel, shortCount } from "./core/likes.ts";
 import { MAX_RIFFLES, fromFragment, toFragment } from "./core/link.ts";
-import { copyMessage, shareDeck } from "./core/share.ts";
+import { copyMessage, oneAtATime, shareDeck } from "./core/share.ts";
 import { loadPictureFont, pictureFile } from "./ui/picture.ts";
 import { loadAnalytics, track } from "./analytics.ts";
 import { EVENTS, PROJECT, PlayEvents } from "./analytics-events.ts";
@@ -32,7 +33,7 @@ const opened = fromFragment(location.hash);
 if (opened) {
   ({ deck, riffles } = opened);
   fromLink = (history.state as typeof OWN | null)?.deckprint !== OWN.deckprint;
-} else if (location.hash) clearAddress();
+} else if (location.href.includes("#")) clearAddress();
 
 const table = $("#table");
 const view = new DeckView(table, freshDeck());
@@ -55,23 +56,26 @@ const shared = (method: "share" | "copy" | "download") => {
 
 function show(): void {
   const rising = risingSequences(deck);
-  const d = distance(riffles);
-  $("#line").textContent = fromLink ? sharedLine(riffles) : line(riffles);
+  // What the page says about the deck goes by its own order, not only the count a link carries
+  // (core/words.ts): a tidy deck that claims seven riffles is still called tidy.
+  const judged = judgedRiffles(riffles, rising);
+  const d = distance(judged);
+  $("#line").textContent = fromLink ? sharedLine(riffles, rising) : line(riffles, rising);
   $("#own-row").hidden = !fromLink;
   document.body.toggleAttribute("data-from-link", fromLink);
   $("#riffles").textContent = String(riffles);
   $("#rising").textContent = String(rising);
-  $("#distance").textContent = distanceText(riffles);
+  $("#distance").textContent = distanceText(judged);
   // The bar runs from ordered (distance 1) to random (distance 0).
   const meter = $("#meter");
   const toward = 1 - d;
   meter.setAttribute("aria-valuenow", toward.toFixed(3));
-  meter.setAttribute("aria-valuetext", `Distance from random ${distanceText(riffles)}`);
+  meter.setAttribute("aria-valuetext", `Distance from random ${distanceText(judged)}`);
   $("#meter-fill").style.setProperty("--toward", toward.toFixed(4));
   strip.replaceChildren(...deck.map((card) => stripCells[card]!));
   strip.setAttribute("aria-label", riffles === 0 ? "The deck's colours in order: a smooth rainbow." : `The deck's colours in order, broken into ${rising} ${rising === 1 ? "run" : "runs"}.`);
-  $("#seven").hidden = riffles < RANDOM_AT;
-  document.body.dataset.riffles = String(Math.min(riffles, RANDOM_AT));
+  $("#seven").hidden = judged < RANDOM_AT;
+  document.body.dataset.riffles = String(Math.min(judged, RANDOM_AT));
   $("#share").hidden = riffles < 1;
   $("#share-about").hidden = riffles < 1;
   forgetPicture();
@@ -91,9 +95,21 @@ function writeAddress(): void {
 }
 
 // Another deck's link pasted into this tab changes only the fragment, so the page doesn't reload: show it.
+// Anything else typed there isn't a deck: as on a fresh load, the page starts a new deck and takes the
+// fragment out of the address, so the address always matches what's shown.
 addEventListener("hashchange", () => {
   const next = fromFragment(location.hash);
-  if (!next || (next.riffles === riffles && next.deck.every((c, i) => c === deck[i]))) return;
+  if (!next) {
+    clearAddress();
+    if (riffles === 0 && !fromLink) return;
+    deck = freshDeck();
+    riffles = 0;
+    fromLink = false;
+    view.place(deck);
+    show();
+    return;
+  }
+  if (next.riffles === riffles && next.deck.every((c, i) => c === deck[i])) return;
   ({ deck, riffles } = next);
   fromLink = true;
   view.place(deck);
@@ -110,7 +126,9 @@ function doRiffle(): void {
   // A deck from a link riffles on from where it was: from here on it's this visitor's deck.
   fromLink = false;
   riffleBtn.classList.remove("bl-toy-button--invited");
-  view.riffle(before, r);
+  const reduced = reducedMotion();
+  view.riffle(before, r, reduced);
+  sound.riffle(deck.length, reduced);
   show();
   writeAddress();
   events.riffled(riffles);
@@ -121,10 +139,26 @@ function reset(): void {
   deck = freshDeck();
   riffles = 0;
   fromLink = false;
+  sound.stop();
   view.reset(before, deck);
   show();
   writeAddress();
 }
+
+// --- sound -------------------------------------------------------------------------------
+// A click per card as the halves interleave (ui/sound.ts). The audio starts at the visitor's first press,
+// tap or key, never before. Mute is for this page load only: nothing is stored.
+
+const sound = new RiffleSound();
+const muteBtn = $<HTMLButtonElement>("#mute");
+for (const type of ["pointerdown", "pointerup", "keydown", "touchend"] as const) {
+  document.addEventListener(type, () => sound.unlock(), { capture: true, passive: true });
+}
+muteBtn.addEventListener("click", () => {
+  const muted = muteBtn.getAttribute("aria-pressed") !== "true";
+  muteBtn.setAttribute("aria-pressed", String(muted));
+  sound.setMuted(muted);
+});
 
 riffleBtn.addEventListener("click", doRiffle);
 $("#reset").addEventListener("click", reset);
@@ -152,7 +186,16 @@ function forgetPicture(): void {
   pictureUrl = "";
 }
 
-$("#share").addEventListener("click", async () => {
+// One share at a time: a second tap while the share sheet is open is ignored (core/share.ts), never sent
+// on to the copy fallback. The button is busy meanwhile.
+const shareBtn = $<HTMLButtonElement>("#share");
+const shareOnce = oneAtATime(shareNow, (busy) => {
+  if (busy) shareBtn.setAttribute("aria-disabled", "true");
+  else shareBtn.removeAttribute("aria-disabled");
+});
+shareBtn.addEventListener("click", () => void shareOnce());
+
+async function shareNow(): Promise<void> {
   if (riffles < 1) return;
   forgetPicture();
   // Everything up to the share sheet happens at once, so it still counts as the visitor's tap.
@@ -164,7 +207,7 @@ $("#share").addEventListener("click", async () => {
       canShare: typeof navigator.canShare === "function" ? (data) => navigator.canShare(data) : undefined,
       copy: navigator.clipboard ? (text) => navigator.clipboard.writeText(text) : undefined,
     },
-    { url, title: "Deckprint", text: shareText(riffles), file },
+    { url, title: "Deckprint", text: shareText(riffles, risingSequences(deck)), file },
   );
   if (outcome.method === "cancelled") return;
   shared(outcome.method);
@@ -175,7 +218,7 @@ $("#share").addEventListener("click", async () => {
   download.href = pictureUrl;
   download.download = file.name;
   downloadRow.hidden = false;
-});
+}
 download.addEventListener("click", () => shared("download"));
 
 // A tap, click or swipe on the deck. The table takes every touch itself (touch-action: none in
@@ -252,5 +295,6 @@ Object.defineProperty(window, "__deckprint", {
     rising: () => risingSequences(deck),
     animating: () => view.animating,
     fromLink: () => fromLink,
+    muted: () => sound.muted,
   }),
 });

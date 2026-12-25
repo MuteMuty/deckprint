@@ -10,21 +10,43 @@ export const NEVER_BEFORE = "This order has almost certainly never existed befor
 /** Under the distance, from seven riffles on, after the citation: the one place the page says seven is enough. */
 export const SEVEN_NOTE = "By their measure, seven riffles makes a deck of 52 random.";
 
+/**
+ * Rising sequences a deck needs before the page will call its order new: more than four riffles can ever
+ * make (2^4 = 16). A deck really riffled seven times has 16 or fewer about twice in 100,000 decks
+ * (Bayer and Diaconis's formula, in randomness.ts), so an honest deck keeps its card.
+ */
+export const MIXED_RISING = 17;
+
+/**
+ * How many riffles the page goes by when it talks about a deck: the deck's own count, unless that count
+ * claims seven or more for a deck whose order is still tidy (a link made by hand can carry any count).
+ * Then the page judges the deck by its order: the fewest riffles that could have made its rising
+ * sequences, which is under seven, so a fresh or nearly fresh deck never gets the never-existed card.
+ */
+export function judgedRiffles(riffles: number, rising: number): number {
+  if (riffles < RANDOM_AT || rising >= MIXED_RISING) return riffles;
+  return rising <= 1 ? 0 : Math.ceil(Math.log2(rising));
+}
+
 /** How mixed the deck is after some riffles, before seven. */
 function say(riffles: number): string {
+  if (riffles <= 0) return "Still in order.";
   return riffles <= 3 ? "Still very ordered." : riffles === 4 ? "Still ordered." : riffles === 5 ? "Starting to mix." : "Nearly random.";
 }
 
 const times = (k: number) => (k === 1 ? "once" : `${k} times`);
 
-export function line(riffles: number): string {
+/** The line under the Riffle button, for the visitor's own deck. */
+export function line(riffles: number, rising: number): string {
   if (riffles <= 0) return "A new deck, in order.";
-  return `Riffles: ${riffles}. ${riffles >= RANDOM_AT ? NEVER_BEFORE : say(riffles)}`;
+  const k = judgedRiffles(riffles, rising);
+  return `Riffles: ${riffles}. ${k >= RANDOM_AT ? NEVER_BEFORE : say(k)}`;
 }
 
 /** The line for a deck opened from someone's link, until it's riffled again. */
-export function sharedLine(riffles: number): string {
-  const how = riffles >= RANDOM_AT ? "It has almost certainly never existed before." : say(riffles);
+export function sharedLine(riffles: number, rising: number): string {
+  const k = judgedRiffles(riffles, rising);
+  const how = k >= RANDOM_AT ? "It has almost certainly never existed before." : say(k);
   return `Someone shuffled this deck ${times(riffles)}. ${how}`;
 }
 
@@ -32,8 +54,8 @@ export function sharedLine(riffles: number): string {
 export const imageTitle = (riffles: number): string => `Riffled ${times(riffles)}`;
 
 /** The words sent with the link. */
-export function shareText(riffles: number): string {
-  const how = riffles >= RANDOM_AT ? "It has almost certainly never existed before." : "Riffle it on from here.";
+export function shareText(riffles: number, rising: number): string {
+  const how = judgedRiffles(riffles, rising) >= RANDOM_AT ? "It has almost certainly never existed before." : "Riffle it on from here.";
   return `I riffled this deck ${times(riffles)}. ${how}`;
 }
 

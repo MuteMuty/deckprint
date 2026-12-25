@@ -17,6 +17,12 @@
 // the link and a PNG, and without one it copies the link, says so and offers the PNG to download. Both
 // PNGs are saved and their strips read back band by band against the deck.
 //
+// Slice 3: Share tapped twice with a share sheet that stays open opens it once and never copies; a link
+// claiming seven or more riffles for a tidy deck gets no never-existed card; a bad fragment typed into the
+// open tab gives a new deck and leaves the address clean. The riffle's sound is watched through Web Audio:
+// nothing before the first gesture, 52 clicks on the cards' clock, one short sound under reduced motion,
+// and Mute (aria-pressed, for this page load only). A 320 px phone run checks nothing spills sideways.
+//
 // Every request is watched: nothing may go anywhere but Deckprint's own origin and the lab hub's like
 // API. A separate run under a made-up *.brightloopapps.com address checks the usage events with the
 // hub's built shared script and a stand-in PostHog: $pageview, play_started and play_finished, once each.
@@ -35,7 +41,8 @@ import { gunzipSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { encodeOrder, fromFragment, toFragment } from "../src/core/link.ts";
 import { freshDeck, riffle, risingSequences, seeded } from "../src/core/riffle.ts";
-import { sharedLine } from "../src/core/words.ts";
+import { judgedRiffles, line as ownLine, sharedLine } from "../src/core/words.ts";
+import { clickAt } from "../src/core/sound.ts";
 import { PICTURE, bandEdges } from "../src/core/picture.ts";
 
 const base = process.argv[2];
@@ -51,7 +58,7 @@ const SOURCE = "https://www.stat.berkeley.edu/~aldous/157/Papers/bayer_diaconis.
 const own = new URL(base).origin;
 mkdirSync(out, { recursive: true });
 
-declare global { interface Window { __deckprint?: any; labAnalytics?: any } }
+declare global { interface Window { __deckprint?: any; labAnalytics?: any; __audio?: any } }
 
 const failures: string[] = [];
 const fail = (msg: string) => failures.push(msg);
@@ -96,7 +103,7 @@ async function mockLikes(context, mode: LikeMode = "ok") {
 
 // --- pages ----------------------------------------------------------------------------------------
 type Seen = { url: string; method: string; body: number; after: boolean };
-type Opts = { width: number; height: number; scheme: "light" | "dark"; phone: boolean; likes?: LikeMode; reduced?: boolean; path?: string; webShare?: boolean };
+type Opts = { width: number; height: number; scheme: "light" | "dark"; phone: boolean; likes?: LikeMode; reduced?: boolean; path?: string; webShare?: boolean; shareDelay?: number };
 
 async function openPage(browser, name: string, opts: Opts) {
   const context = await browser.newContext({
@@ -108,7 +115,8 @@ async function openPage(browser, name: string, opts: Opts) {
     deviceScaleFactor: opts.phone ? 2 : 1,
   });
   const likes = await mockLikes(context, opts.likes ?? "ok");
-  await standInShare(context, opts.webShare ?? false);
+  await standInShare(context, opts.webShare ?? false, opts.shareDelay ?? 0);
+  await listenToAudio(context);
   const page = await context.newPage();
   const seen: Seen[] = [];
   let loaded = false;
@@ -127,8 +135,8 @@ async function openPage(browser, name: string, opts: Opts) {
  * was handed (the picture as bytes), or none at all, and a stand-in clipboard in the page. Never the
  * system's real share sheet or clipboard, which may be the person's own on this Mac.
  */
-async function standInShare(context, webShare: boolean) {
-  await context.addInitScript((webShare) => {
+async function standInShare(context, webShare: boolean, delay: number) {
+  await context.addInitScript(([webShare, delay]) => {
     const w = window as any;
     w.__clipboard = "";
     const clipboard = { writeText: async (t: string) => void (w.__clipboard = String(t)), readText: async () => w.__clipboard };
@@ -139,17 +147,50 @@ async function standInShare(context, webShare: boolean) {
       return;
     }
     w.__shared = [];
+    w.__shareCalls = 0;
+    // Like a real share sheet, it stays open for a while (delay ms) and refuses a second call meanwhile.
+    let open = false;
     Object.defineProperty(Navigator.prototype, "canShare", { value: (data) => !data.files || data.files.every((f) => f instanceof File && f.type === "image/png"), configurable: true });
     Object.defineProperty(Navigator.prototype, "share", {
       configurable: true,
       value: async (data) => {
+        w.__shareCalls++;
+        if (open) throw new DOMException("A share is already in progress.", "InvalidStateError");
+        open = true;
+        if (delay) await new Promise((r) => setTimeout(r, delay));
+        open = false;
         const files = [];
         for (const f of data.files ?? []) files.push({ name: f.name, type: f.type, isFile: f instanceof File, bytes: Array.from(new Uint8Array(await f.arrayBuffer())) });
         w.__shared.push({ url: data.url, title: data.title, text: data.text, files });
       },
     });
-  }, webShare);
+  }, [webShare, delay] as const);
 }
+
+/**
+ * The page's Web Audio, watched: how many audio contexts it made, and when each sound was set to start
+ * (seconds after the context's clock at the time). Sound still plays as usual.
+ */
+async function listenToAudio(context) {
+  await context.addInitScript(() => {
+    const w = window as any;
+    w.__audio = { created: 0, starts: [] as number[] };
+    const Orig = window.AudioContext;
+    if (!Orig) return;
+    (window as any).AudioContext = class extends Orig {
+      constructor(...args: any[]) {
+        super(...args);
+        w.__audio.created++;
+      }
+    };
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (when = 0, ...rest: any[]) {
+      w.__audio.starts.push(when - this.context.currentTime);
+      return start.call(this, when, ...rest);
+    };
+  });
+}
+const audio = (page) => page.evaluate(() => ({ created: window.__audio.created as number, starts: [...window.__audio.starts] as number[] }));
 
 /** Nothing but Deckprint's own files and the like API, and after load nothing with a body except a like. */
 function checkNetwork(name: string, seen: Seen[]) {
@@ -202,18 +243,23 @@ async function checkShown(page, k: number, fromLink = false) {
   assert.equal(await page.locator("#rising").textContent(), String(s.rising));
   const line = await page.locator("#line").textContent();
   const table = [1, 1, 1, 1, 0.924, 0.614, 0.334, 0.167, 0.085, 0.043];
-  if (k <= 10) assert.equal(await page.locator("#distance").textContent(), (k === 0 ? 1 : table[k - 1]).toFixed(3));
-  if (fromLink) assert.equal(line, sharedLine(k));
-  else if (k === 0) assert.equal(line, "A new deck, in order.");
+  // What the page says goes by the deck's own order: the count, unless it claims seven for a tidy deck.
+  const j = judgedRiffles(k, s.rising);
+  if (j <= 10) assert.equal(await page.locator("#distance").textContent(), (j === 0 ? 1 : table[j - 1]).toFixed(3));
+  if (fromLink) assert.equal(line, sharedLine(k, s.rising));
+  else assert.equal(line, ownLine(k, s.rising));
+  if (fromLink) {
+    // sharedLine, checked above.
+  } else if (k === 0) assert.equal(line, "A new deck, in order.");
   else if (k <= 3) assert.equal(line, `Riffles: ${k}. Still very ordered.`);
-  else if (k >= 7) assert.equal(line, `Riffles: ${k}. This order has almost certainly never existed before (52! ≈ 8×10⁶⁷).`);
+  else if (k >= 7 && j >= 7) assert.equal(line, `Riffles: ${k}. This order has almost certainly never existed before (52! ≈ 8×10⁶⁷).`);
   else assert.match(line, new RegExp(`^Riffles: ${k}\\. `));
-  assert.equal(await page.locator("#seven").isVisible(), k >= 7, `the seven-riffles line at ${k}`);
+  assert.equal(await page.locator("#seven").isVisible(), j >= 7, `the seven-riffles line at ${k}`);
   assert.equal(await page.locator("#own").isVisible(), fromLink, "Start your own deck");
   assert.equal(await page.locator("#share").isVisible(), k >= 1, `Share at ${k} riffles`);
   // The address holds this deck (none for a new one), and says nothing else.
   const hash = await page.evaluate(() => location.hash);
-  if (k === 0) assert.equal(hash, "", "a new deck's address has no fragment");
+  if (k === 0) assert.ok(!(await page.evaluate(() => location.href)).includes("#"), "a new deck's address has no fragment");
   else assert.deepEqual(fromFragment(hash), { deck: s.deck, riffles: k }, "the address isn't this deck");
   // The strip shows the deck, top card first: each band in its card's colour.
   const bands = await page.locator("#strip span").evaluateAll((els) => els.map((e) => (e as HTMLElement).style.getPropertyValue("--card")));
@@ -365,14 +411,22 @@ async function reducedFlow(label: string) {
   const browser = await launch();
   const { page, context } = await openPage(browser, label, { width: 390, height: 844, scheme: "light", phone: true, reduced: true });
   await check(label, async () => {
+    await page.waitForTimeout(300);
+    assert.deepEqual(await audio(page), { created: 0, starts: [] }, "audio before the first gesture");
     await page.tap("#riffle");
     await checkShown(page, 1);
     const s = await state(page);
     assert.equal(s.animating, false);
+    // One short sound, not 52 clicks.
+    assert.equal((await audio(page)).starts.length, 1, "reduced motion played the full run of clicks");
+    await page.tap("#riffle");
+    await checkShown(page, 2);
+    assert.equal((await audio(page)).starts.length, 2);
     assert.equal(await page.evaluate(() => document.getAnimations().filter((a) => (a.effect as KeyframeEffect)?.target?.closest?.("#table")).length), 0, "the cards animate under reduced motion");
     await page.tap("#reset");
     await checkShown(page, 0);
     assert.equal((await state(page)).animating, false);
+    assert.equal((await audio(page)).starts.length, 2, "New deck made a sound");
     await shot(page, `${label}.png`);
     console.log(`${label}: riffle and New deck moved the cards with no animation`);
   });
@@ -472,7 +526,23 @@ async function brokenLinks(label: string) {
     await checkShown(page, 7, true);
     await page.tap("#riffle");
     await checkShown(page, 8);
-    console.log(`${label}: ${bad.length} broken or tampered fragments opened a new deck quietly`);
+
+    // The same fragments typed or pasted into the open tab, with no reload (a hash change): a new deck,
+    // and the address cleared to match it, whether the tab held a deck of the visitor's own or a sent one.
+    for (const f of [...bad, "", "#"]) {
+      await page.tap("#riffle");
+      await page.evaluate((f) => { location.hash = f; }, f);
+      await page.waitForTimeout(80);
+      await checkShown(page, 0);
+      assert.equal(await page.locator("#line").textContent(), "A new deck, in order.", `typed #${f}`);
+    }
+    await page.evaluate((f) => { location.hash = f; }, `7.${order}`);
+    await page.waitForFunction(() => window.__deckprint.fromLink(), null, { timeout: 3000 });
+    await page.evaluate(() => { location.hash = "not-a-deck"; });
+    await page.waitForFunction(() => !location.href.includes("#"), null, { timeout: 3000 });
+    await checkShown(page, 0);
+    await shot(page, `${label}-typed-bad-hash.png`);
+    console.log(`${label}: ${bad.length} broken or tampered fragments opened a new deck quietly, on load and typed into the tab`);
   });
   checkNetwork(label, seen);
   await context.close();
@@ -619,6 +689,190 @@ async function likesQuiet(mode: LikeMode) {
   await browser.close();
 }
 
+/**
+ * A link may carry any riffle count, so a deck in factory order, or nearly, can claim seven or more. The
+ * check-my-deck view judges it by its own order: no never-existed card, no seven note, and the distance
+ * and bar for the riffles its rising sequences allow.
+ */
+async function tidyClaims(label: string) {
+  const claims = [
+    { k: 7, deck: freshDeck() },
+    { k: 9999, deck: freshDeck() },
+    { k: 8, deck: sentDeck(1, 3) },
+    { k: 12, deck: sentDeck(3, 11) },
+    { k: 7, deck: sentDeck(4, 4) },
+  ];
+  const browser = await launch();
+  const { page, context, seen } = await openPage(browser, label, { width: 390, height: 844, scheme: "light", phone: true });
+  await check(label, async () => {
+    for (const { k, deck } of claims) {
+      await page.goto(new URL(`/#${toFragment(deck, k)}`, base).href, { waitUntil: "load" });
+      await page.reload({ waitUntil: "load" });
+      const s = await checkShown(page, k, true);
+      assert.deepEqual(s.deck, deck);
+      assert.ok(s.rising < 17);
+      const text = await page.locator("main").innerText();
+      assert.doesNotMatch(text, /never existed/, `${k} riffles claimed for ${s.rising} rising sequences`);
+      assert.equal(await page.locator("#seven").isVisible(), false);
+      assert.equal(await page.locator("body").getAttribute("data-riffles"), String(judgedRiffles(k, s.rising)));
+      if (s.rising === 1) {
+        assert.equal(await page.locator("#line").textContent(), `Someone shuffled this deck ${k} times. Still in order.`);
+        assert.equal(await page.locator("#meter").getAttribute("aria-valuenow"), "0.000");
+      }
+      await shot(page, `${label}-${k}-riffles-${s.rising}-rising.png`);
+    }
+    // An honest seven from a link keeps its card.
+    await page.goto(new URL(`/#${toFragment(sentDeck(7, 1992), 7)}`, base).href, { waitUntil: "load" });
+    await page.reload({ waitUntil: "load" });
+    await checkShown(page, 7, true);
+    assert.match(await page.locator("#line").textContent(), /never existed before/);
+    console.log(`${label}: ${claims.length} tidy decks claiming 7 to 9999 riffles got no never-existed card`);
+  });
+  checkNetwork(label, seen);
+  await context.close();
+  await browser.close();
+}
+
+/** Share tapped twice quickly, with a share sheet that stays open: it opens once, and nothing is copied. */
+async function doubleShareFlow(label: string, opts: Opts) {
+  const browser = await launch();
+  const { page, context, seen } = await openPage(browser, label, { ...opts, webShare: true, shareDelay: 900 });
+  await check(label, async () => {
+    for (let k = 1; k <= 2; k++) {
+      await (opts.phone ? page.tap("#riffle") : page.click("#riffle"));
+      await checkShown(page, k);
+    }
+    await settle(page);
+    await page.locator("#share").scrollIntoViewIfNeeded();
+    if (opts.phone) {
+      await page.tap("#share");
+      // Share is busy now (aria-disabled), which Playwright would wait out: force the second tap through,
+      // as a quick finger would.
+      await page.tap("#share", { force: true });
+    } else await page.dblclick("#share");
+    assert.equal(await page.locator("#share").getAttribute("aria-disabled"), "true", "Share isn't busy while the sheet is open");
+    await page.waitForFunction(() => (window as any).__shared?.length === 1, null, { timeout: 5000 });
+    await page.waitForTimeout(400);
+    assert.equal(await page.evaluate(() => (window as any).__shareCalls), 1, "the second tap reached the share sheet");
+    assert.equal(await page.evaluate(() => (window as any).__shared.length), 1);
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "", "the second tap fell back to copying");
+    assert.equal(await page.locator("#share-note").textContent(), "", "the page spoke after the share sheet");
+    assert.equal(await page.locator("#download-row").isVisible(), false);
+    assert.equal(await page.locator("#share").getAttribute("aria-disabled"), null, "Share stayed busy");
+    // And once the sheet has closed, Share opens it again.
+    await (opts.phone ? page.tap("#share") : page.click("#share"));
+    await page.waitForFunction(() => (window as any).__shared?.length === 2, null, { timeout: 5000 });
+    console.log(`${label}: Share tapped twice opened the share sheet once, copied nothing, then worked again`);
+  });
+  checkNetwork(label, seen);
+  await context.close();
+  await browser.close();
+}
+
+/**
+ * The riffle's sound: no audio at all before the first gesture; then one click per card, timed to the
+ * cards landing; Mute (a bl-link with aria-pressed) silences it and unmutes it, and stores nothing.
+ */
+async function soundFlow(label: string, opts: Opts) {
+  const browser = await launch();
+  const { page, context, seen } = await openPage(browser, label, opts);
+  await check(label, async () => {
+    await page.waitForTimeout(600);
+    assert.deepEqual(await audio(page), { created: 0, starts: [] }, "audio before the first gesture");
+    const mute = page.locator("#mute");
+    assert.match(await mute.getAttribute("class"), /\bbl-link\b/);
+    assert.equal(await mute.getAttribute("aria-pressed"), "false");
+    assert.equal(await mute.textContent().then((t) => t.trim()), "Mute");
+    const press = (sel: string) => (opts.phone ? page.tap(sel) : page.click(sel));
+
+    await press("#riffle");
+    await checkShown(page, 1);
+    let a = await audio(page);
+    assert.equal(a.created, 1, "one audio context, made at the first gesture");
+    assert.equal(a.starts.length, 52, "one click per card");
+    // Each click as its card lands: the gaps between clicks are the gaps between landings.
+    const gaps = a.starts.slice(1).map((t, i) => t - a.starts[i]);
+    const want = Array.from({ length: 51 }, (_, i) => (clickAt(i + 1, 52) - clickAt(i, 52)) / 1000);
+    gaps.forEach((g, i) => assert.ok(Math.abs(g - want[i]) < 0.004, `click ${i + 1} is ${g}s after the one before, not ${want[i]}s`));
+    assert.ok(a.starts[0] > 0.3 && a.starts[0] < 0.6 && a.starts[51] < 1.0, `the clicks run ${a.starts[0]}s to ${a.starts[51]}s into the riffle`);
+
+    // Muted: the next riffles are silent; unmuted, the sound comes back. Space still riffles.
+    await press("#mute");
+    assert.equal(await mute.getAttribute("aria-pressed"), "true");
+    assert.equal(await page.evaluate(() => window.__deckprint.muted()), true);
+    await press("#riffle");
+    await page.keyboard.press("Space").catch(() => {});
+    const k = (await state(page)).riffles;
+    assert.ok(k >= 2);
+    assert.equal((await audio(page)).starts.length, 52, "a muted riffle made a sound");
+    await page.locator("#mute").scrollIntoViewIfNeeded();
+    await shot(page, `${label}-muted.png`);
+    await press("#mute");
+    assert.equal(await mute.getAttribute("aria-pressed"), "false");
+    await press("#riffle");
+    a = await audio(page);
+    assert.equal(a.starts.length, 104, "unmuted, the riffle is silent");
+    assert.equal(a.created, 1);
+    await checkNothingStored(page, context);
+    // Mute is for this page load only: a reload starts with sound on again.
+    await press("#mute");
+    await page.reload({ waitUntil: "load" });
+    assert.equal(await page.locator("#mute").getAttribute("aria-pressed"), "false", "mute was remembered");
+    await checkNothingStored(page, context);
+    console.log(`${label}: no audio before the first gesture; 52 clicks per riffle on the cards' clock; mute silenced it and stored nothing`);
+  });
+  checkNetwork(label, seen);
+  await context.close();
+  await browser.close();
+}
+
+/** The narrowest phone, 320 px: nothing spills sideways, the controls sit side by side, the swipe stays on the deck. */
+async function narrowFlow(label: string) {
+  const width = 320;
+  const browser = await launch();
+  const { page, context, seen } = await openPage(browser, label, { width, height: 568, scheme: "light", phone: true });
+  await check(label, async () => {
+    const fits = async (when: string) => {
+      assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= width, `the page is wider than ${width} px ${when}`);
+      for (const sel of ["#title", "#table", "#riffle", "#mute", "#line", ".figures", "#strip", ".actions", "footer"]) {
+        const b = await page.locator(sel).boundingBox();
+        if (!b) continue;
+        assert.ok(b.x >= 0 && b.x + b.width <= width + 0.5, `${sel} spills sideways ${when} (${b.x} to ${b.x + b.width})`);
+      }
+    };
+    await fits("on a new deck");
+    const [r, m] = [await page.locator("#riffle").boundingBox(), await page.locator("#mute").boundingBox()];
+    assert.ok(m.x >= r.x + r.width, "Mute overlaps Riffle");
+    assert.ok(m.height >= 44 && m.width >= 44, "Mute is smaller than a fingertip");
+    assert.ok(r.y + r.height <= 568, "Riffle is off the first screen");
+    // No tap flash on the deck and the controls; no double-tap zoom wait on the buttons.
+    for (const sel of ["#table", "#riffle", "#mute", "#reset"]) {
+      assert.equal(await page.locator(sel).evaluate((e) => getComputedStyle(e).getPropertyValue("-webkit-tap-highlight-color")), "rgba(0, 0, 0, 0)", `${sel} flashes when tapped`);
+    }
+    for (const sel of ["#riffle", "#mute", "#reset", "#share"]) {
+      assert.equal(await page.locator(sel).evaluate((e) => getComputedStyle(e).touchAction), "manipulation", `${sel} waits for a double-tap zoom`);
+    }
+    const cdp = await context.newCDPSession(page);
+    const before = await page.evaluate(() => scrollY);
+    await swipe(page, cdp, await centre(page, "#table"), { x: 0, y: -140 });
+    assert.equal(await page.evaluate(() => scrollY), before, "swiping the deck scrolled the page");
+    let k = 1;
+    await checkShown(page, k);
+    while (k < 7) {
+      await page.tap("#riffle");
+      await checkShown(page, ++k);
+    }
+    await settle(page);
+    await fits("after seven riffles");
+    await shot(page, `${label}-seven.png`);
+    await shotFull(page, `${label}-seven-full.png`);
+    console.log(`${label}: nothing spills at ${width} px; Mute beside Riffle; no tap flash; the swipe doesn't scroll`);
+  });
+  checkNetwork(label, seen);
+  await context.close();
+  await browser.close();
+}
+
 // --- usage events (lab#71) ---------------------------------------------------------------------
 // On localhost the shared script is never fetched. Here Deckprint runs under a made-up
 // deckprint.playtest.brightloopapps.com, answered by the local server, with the hub's built script served
@@ -747,10 +1001,16 @@ await keyboardFlow("keyboard-laptop-light");
 await linkFlow("link-phone-light", { ...PHONE, scheme: "light" });
 await linkFlow("link-laptop-dark", { ...LAPTOP, scheme: "dark" });
 await brokenLinks("broken-links");
+await tidyClaims("tidy-claims");
 await shareSheetFlow("share-sheet-phone-light", { ...PHONE, scheme: "light" });
 await shareSheetFlow("share-sheet-laptop-dark", { ...LAPTOP, scheme: "dark" });
 await copyFlow("copy-phone-dark", { ...PHONE, scheme: "dark" });
 await copyFlow("copy-laptop-light", { ...LAPTOP, scheme: "light" });
+await doubleShareFlow("double-share-phone-light", { ...PHONE, scheme: "light" });
+await doubleShareFlow("double-share-laptop-dark", { ...LAPTOP, scheme: "dark" });
+await soundFlow("sound-phone-dark", { ...PHONE, scheme: "dark" });
+await soundFlow("sound-laptop-light", { ...LAPTOP, scheme: "light" });
+await narrowFlow("phone-320-light");
 await reducedFlow("reduced-motion-phone-light");
 await likesQuiet("down");
 await likesQuiet("slow");

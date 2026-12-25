@@ -41,5 +41,25 @@ export async function shareDeck(host: ShareHost, what: Shared): Promise<Outcome>
   }
 }
 
+/**
+ * One share at a time. A second tap on Share while the share sheet is still open would make the browser
+ * refuse the second call, and that refusal would fall back to copying: so while one is in flight, more
+ * calls are ignored (they return null). `onBusy` hears when it starts and ends, for the button's busy state.
+ */
+export function oneAtATime<R>(run: () => Promise<R>, onBusy?: (busy: boolean) => void): () => Promise<R | null> {
+  let busy = false;
+  return async () => {
+    if (busy) return null;
+    busy = true;
+    onBusy?.(true);
+    try {
+      return await run();
+    } finally {
+      busy = false;
+      onBusy?.(false);
+    }
+  };
+}
+
 export const copyMessage = (copied: boolean): string =>
   copied ? "Link copied. Whoever opens it sees this exact deck." : "Couldn't copy the link. The address bar holds this deck: copy it from there.";

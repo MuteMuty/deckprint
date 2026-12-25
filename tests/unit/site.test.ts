@@ -89,6 +89,10 @@ test("the controls are design-system parts: Riffle the bl-toy-button, Share the 
   assert.match(page, /<button id="share" class="bl-button[^"]*" type="button"[^>]*>Share this deck<\/button>/);
   assert.match(page, /<a id="download" class="bl-link[^"]*"[^>]*>Download the picture<\/a>/);
   assert.match(page, /<p id="share-note" class="bl-message[^"]*" role="status"/);
+  // Mute: a bl-link toggle in the controls row beside Riffle, off to start with.
+  const controls = page.slice(page.indexOf('<div class="controls">'), page.indexOf("</div>", page.indexOf('<div class="controls">')));
+  assert.match(controls, /id="riffle"/);
+  assert.match(controls, /<button id="mute" class="bl-link[^"]*" type="button" aria-pressed="false">/);
   assert.equal(page.match(/bl-toy-button"|bl-toy-button /g)?.length, 1, "one toy button");
   assert.equal(page.match(/class="bl-button/g)?.length, 1, "one bl-button");
   const readout = page.slice(page.indexOf('<section class="readout"'), page.indexOf("</section>", page.indexOf('<section class="readout"')));
@@ -108,4 +112,24 @@ test("the page links the source of its randomness figure, and the deck never scr
 test("robots.txt points at the sitemap, which lists the page", () => {
   assert.equal(read("public/robots.txt"), "User-agent: *\nAllow: /\nSitemap: https://deckprint.brightloopapps.com/sitemap.xml\n");
   assert.match(read("public/sitemap.xml"), /<loc>https:\/\/deckprint\.brightloopapps\.com\/<\/loc>/);
+});
+
+test("the riffle's sound is made in Web Audio, from no files, and mute is never stored", () => {
+  const sound = read("src/ui/sound.ts");
+  assert.match(sound, /createBufferSource|createOscillator/);
+  assert.doesNotMatch(sound, /fetch\(|decodeAudioData|new Audio\(|\.(mp3|wav|ogg|m4a|aac|flac)\b/i, "the sound comes from a file");
+  for (const file of ["src/ui/sound.ts", "src/core/sound.ts"]) assert.doesNotMatch(read(file), /Storage|cookie/, file);
+  const main = read("src/main.ts");
+  const muteCode = main.slice(main.indexOf("const sound = new RiffleSound"), main.indexOf("riffleBtn.addEventListener"));
+  assert.doesNotMatch(muteCode, /Storage|cookie/, "mute is remembered somewhere");
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const name of readdirSync(new URL(`../../${dir}`, import.meta.url))) {
+      const path = `${dir}/${name}`;
+      if (statSync(new URL(`../../${path}`, import.meta.url)).isDirectory()) walk(path);
+      else files.push(path);
+    }
+  };
+  walk("public");
+  assert.deepEqual(files.filter((f) => /\.(mp3|wav|ogg|m4a|aac|flac|webm)$/i.test(f)), [], "an audio file");
 });
