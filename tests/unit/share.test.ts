@@ -2,7 +2,7 @@
 // has one, otherwise the link copied, and the bands of the picture's strip (src/core/picture.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { copyMessage, shareDeck, type ShareHost } from "../../src/core/share.ts";
+import { copyMessage, oneAtATime, shareDeck, type ShareHost } from "../../src/core/share.ts";
 import { PICTURE, bandEdges } from "../../src/core/picture.ts";
 
 const what = { url: "https://deckprint.brightloopapps.com/#7.AAAA", title: "Deckprint", text: "I riffled this deck 7 times.", file: { name: "deckprint.png" } as unknown as File };
@@ -88,4 +88,44 @@ test("the strip's 52 bands meet edge to edge on whole pixels, none more than a p
   for (const e of edges) assert.ok(Number.isInteger(e));
   assert.ok(Math.max(...widths) - Math.min(...widths) <= 1, `band widths ${Math.min(...widths)} to ${Math.max(...widths)}`);
   assert.deepEqual(bandEdges(4, 10, 8), [10, 12, 14, 16, 18]);
+});
+
+test("Share tapped twice quickly: the share sheet opens once and nothing falls back to copying", async () => {
+  // A share sheet that stays open for a while, and refuses a second call while it's open, as browsers do.
+  const shared: ShareData[] = [];
+  const copied: string[] = [];
+  let open = false;
+  const h: ShareHost = {
+    share: async (data) => {
+      if (open) throw Object.assign(new Error("busy"), { name: "InvalidStateError" });
+      open = true;
+      shared.push(data);
+      await new Promise((r) => setTimeout(r, 40));
+      open = false;
+    },
+    canShare: () => true,
+    copy: async (text) => void copied.push(text),
+  };
+  const busy: boolean[] = [];
+  const share = oneAtATime(() => shareDeck(h, what), (b) => busy.push(b));
+  const [first, second] = await Promise.all([share(), share()]);
+  assert.deepEqual(first, { method: "share", picture: true });
+  assert.equal(second, null, "the second tap is ignored while the first share is in flight");
+  assert.equal(shared.length, 1);
+  assert.deepEqual(copied, []);
+  assert.deepEqual(busy, [true, false], "busy while the share sheet is open, then free");
+  // Once it's done, Share works again.
+  assert.deepEqual(await share(), { method: "share", picture: true });
+  assert.equal(shared.length, 2);
+});
+
+test("oneAtATime frees itself after a failure too", async () => {
+  let calls = 0;
+  const run = oneAtATime(async () => {
+    calls++;
+    throw new Error("no");
+  });
+  await assert.rejects(run());
+  await assert.rejects(run());
+  assert.equal(calls, 2);
 });

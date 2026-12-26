@@ -4,7 +4,7 @@
 import { PICTURE, bandEdges } from "../core/picture.ts";
 import { cardColour } from "../core/colour.ts";
 import { risingSequences } from "../core/riffle.ts";
-import { imageTitle } from "../core/words.ts";
+import { imageTitle, pictureName } from "../core/words.ts";
 
 export const ADDRESS = "deckprint.brightloopapps.com";
 
@@ -28,7 +28,8 @@ export function drawPicture(deck: readonly number[], riffles: number): HTMLCanva
 
   g.fillStyle = token("--c-ink");
   g.font = `600 76px ${token("--font-display")}`;
-  g.fillText(imageTitle(riffles), pad, titleY);
+  const rising = risingSequences(deck);
+  g.fillText(imageTitle(riffles, rising), pad, titleY);
 
   // The strip: one band per card, inside a rounded edge with the page's hairline.
   const round = (path: CanvasRenderingContext2D) => {
@@ -53,7 +54,6 @@ export function drawPicture(deck: readonly number[], riffles: number): HTMLCanva
   g.fillStyle = token("--c-ink-2");
   g.font = `500 30px ${token("--font-body")}`;
   g.fillText(ADDRESS, pad, addressY);
-  const rising = risingSequences(deck);
   const runs = `${rising} rising ${rising === 1 ? "sequence" : "sequences"}`;
   g.fillText(runs, width - pad - g.measureText(runs).width, addressY);
   return canvas;
@@ -63,5 +63,5 @@ export function drawPicture(deck: readonly number[], riffles: number): HTMLCanva
 export function pictureFile(deck: readonly number[], riffles: number): File {
   const url = drawPicture(deck, riffles).toDataURL("image/png");
   const bytes = Uint8Array.from(atob(url.slice(url.indexOf(",") + 1)), (c) => c.charCodeAt(0));
-  return new File([bytes], `deckprint-${riffles}-${riffles === 1 ? "riffle" : "riffles"}.png`, { type: "image/png" });
+  return new File([bytes], pictureName(riffles, risingSequences(deck)), { type: "image/png" });
 }

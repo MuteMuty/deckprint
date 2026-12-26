@@ -7,6 +7,7 @@
 // top card first. Under reduced motion the cards simply move to their new places.
 import { cardColour } from "../core/colour.ts";
 import type { Riffle } from "../core/riffle.ts";
+import { DROP, RIFFLE_MS, dropStart } from "../core/sound.ts";
 
 interface Pose {
   /** Shift across, in card widths. */
@@ -19,7 +20,6 @@ interface Pose {
 
 /** The fan's whole spread, in degrees. */
 const FAN = 110;
-const RIFFLE_MS = 1000;
 const RESET_MS = 450;
 
 const fanPose = (i: number, n: number): Pose => ({ x: 0, y: 0, a: n > 1 ? -FAN / 2 + (FAN * i) / (n - 1) : 0 });
@@ -33,7 +33,7 @@ function splitPose(i: number, size: number, half: 0 | 1): Pose {
 
 const transform = (p: Pose) => `translate(${(p.x * 100).toFixed(2)}%, ${(p.y * 100).toFixed(2)}%) rotate(${p.a.toFixed(2)}deg)`;
 
-const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+export const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export class DeckView {
   private readonly cards: HTMLElement[];
@@ -75,10 +75,10 @@ export class DeckView {
   }
 
   /** The riffle, from the deck as it was to the deck as it is now. */
-  riffle(before: readonly number[], r: Riffle): void {
+  riffle(before: readonly number[], r: Riffle, reduced = reducedMotion()): void {
     this.stop();
     const n = r.deck.length;
-    if (reducedMotion()) return this.place(r.deck);
+    if (reduced) return this.place(r.deck);
     // Where each card sits in its half.
     const inHalf = new Map<number, number>();
     before.forEach((card, i) => inHalf.set(card, i < r.cut ? i : i - r.cut));
@@ -90,13 +90,14 @@ export class DeckView {
       const split = splitPose(inHalf.get(card)!, sizes[half], half);
       const to = fanPose(i, n);
       this.set(card, i, to);
-      const drop = 0.32 + (0.45 * i) / Math.max(1, n - 1);
+      // The same clock as the riffle's sound (core/sound.ts): each card clicks as it lands.
+      const drop = dropStart(i, n);
       const anim = this.cards[card]!.animate(
         [
           { transform: transform(from), offset: 0, easing: "cubic-bezier(0.3, 0, 0.2, 1)" },
           { transform: transform(split), offset: 0.26 },
           { transform: transform(split), offset: drop, easing: "cubic-bezier(0.4, 0, 0.2, 1)" },
-          { transform: transform(to), offset: drop + 0.2 },
+          { transform: transform(to), offset: drop + DROP },
           { transform: transform(to), offset: 1 },
         ],
         { duration: RIFFLE_MS },
