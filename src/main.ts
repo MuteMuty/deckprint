@@ -131,7 +131,7 @@ function doRiffle(): void {
   sound.riffle(deck.length, reduced);
   show();
   writeAddress();
-  events.riffled(riffles);
+  events.riffled(riffles, risingSequences(deck));
 }
 
 function reset(): void {

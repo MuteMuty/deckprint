@@ -1,7 +1,7 @@
 // What the page says after each riffle (src/core/words.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { line, distanceText, imageTitle, judgedRiffles, shareText, sharedLine, MIXED_RISING, NEVER_BEFORE, RANDOM_AT, SEVEN_NOTE } from "../../src/core/words.ts";
+import { line, distanceText, imageTitle, judgedRiffles, pictureName, shareText, sharedLine, MIXED_RISING, NEVER_BEFORE, RANDOM_AT, SEVEN_NOTE } from "../../src/core/words.ts";
 import { freshDeck, riffle, risingSequences, seeded } from "../../src/core/riffle.ts";
 
 /** A well-mixed deck's rising sequences: what an honest seven riffles leaves. */
@@ -50,8 +50,11 @@ test("a deck from a link says who shuffled it and how far, once, with the same w
 });
 
 test("the share picture's heading and the text sent with the link", () => {
-  assert.equal(imageTitle(1), "Riffled once");
-  assert.equal(imageTitle(7), "Riffled 7 times");
+  assert.equal(imageTitle(1, 2), "Riffled once");
+  assert.equal(imageTitle(7, MIXED), "Riffled 7 times");
+  assert.equal(imageTitle(40, MIXED), "Riffled 40 times");
+  assert.equal(pictureName(1, 2), "deckprint-1-riffle.png");
+  assert.equal(pictureName(7, MIXED), "deckprint-7-riffles.png");
   assert.equal(shareText(1, MIXED), "I riffled this deck once. Riffle it on from here.");
   assert.equal(shareText(4, MIXED), "I riffled this deck 4 times. Riffle it on from here.");
   assert.equal(shareText(7, MIXED), "I riffled this deck 7 times. It has almost certainly never existed before.");
@@ -90,6 +93,16 @@ test("a factory-order or nearly fresh deck never gets the never-existed card, wh
   assert.equal(line(9, 1), "Riffles: 9. Still in order.");
   assert.equal(sharedLine(9, 12), "Someone shuffled this deck 9 times. Still ordered.");
   assert.equal(shareText(9, 1), "I riffled this deck 9 times. Riffle it on from here.");
+});
+
+test("the share picture goes by the deck's order too: a tidy deck claiming seven riffles or more isn't titled with the claim", () => {
+  for (const k of [7, 9, 9999]) {
+    assert.equal(imageTitle(k, 1), "Still in order", `a deck in factory order claiming ${k}`);
+    assert.equal(imageTitle(k, 2), "Riffled once");
+    assert.equal(imageTitle(k, 16), "Riffled 4 times");
+    assert.equal(pictureName(k, 1), "deckprint-0-riffles.png");
+    assert.equal(pictureName(k, 16), "deckprint-4-riffles.png");
+  }
 });
 
 test("a deck honestly riffled seven times or more keeps its never-existed card", () => {

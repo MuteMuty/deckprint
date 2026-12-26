@@ -216,6 +216,28 @@ const shotFull = (page, file: string) => page.screenshot({ path: join(out, file)
 /** Waits for a riffle's cards to land, so a picture shows the fan. */
 const settle = (page) => page.waitForFunction(() => !window.__deckprint.animating(), null, { timeout: 5000 });
 
+/**
+ * Where the page has scrolled to once it has stopped: the design system scrolls smoothly, so a scroll that
+ * focus or a key starts lands a few hundred ms later. Still means the same scrollY for 12 frames in a row.
+ */
+const scrollStill = (page): Promise<number> =>
+  page.evaluate(
+    () =>
+      new Promise<number>((done, failed) => {
+        const give = setTimeout(() => failed(new Error("the page never stopped scrolling")), 5000);
+        let last = scrollY;
+        let still = 0;
+        const tick = () => {
+          if (scrollY === last) still++;
+          else [last, still] = [scrollY, 0];
+          if (still < 12) return void requestAnimationFrame(tick);
+          clearTimeout(give);
+          done(scrollY);
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
+
 /** A finger dragged across a point, by the browser's own touch events (Playwright's touchscreen only taps). */
 async function swipe(page, cdp, from: { x: number; y: number }, by: { x: number; y: number }) {
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from.x, y: from.y }] });
@@ -336,7 +358,7 @@ async function playFlow(label: string, opts: Opts) {
       await page.mouse.move(c.x + 120, c.y + 10, { steps: 8 });
       await page.mouse.up();
       await checkShown(page, ++k);
-      assert.equal(await page.evaluate(() => scrollY), 0, "Space or a drag scrolled the page");
+      assert.equal(await scrollStill(page), 0, "Space or a drag scrolled the page");
       while (k < 7) {
         await page.click("#riffle");
         await checkShown(page, ++k);
@@ -394,12 +416,24 @@ async function keyboardFlow(label: string) {
     await checkShown(page, 3);
     assert.equal(await page.evaluate(() => document.activeElement?.id), "riffle");
     assert.equal(await page.locator("#riffle").evaluate((e) => getComputedStyle(e).outlineStyle), "solid", "no focus ring on Riffle");
-    // Space on New deck presses New deck, and doesn't riffle as well.
+    // Space on New deck presses New deck, and doesn't riffle or scroll as well. New deck is below the fold,
+    // so focusing it scrolls it into view: let that land, go back to the top (focus stays put), then press.
     await page.focus("#reset");
+    await scrollStill(page);
+    await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+    assert.equal(await scrollStill(page), 0);
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "reset");
     await page.keyboard.press("Space");
     await checkShown(page, 0);
-    assert.equal(await page.evaluate(() => scrollY), 0, "Space scrolled the page");
-    console.log(`${label}: Space riffled from the page and from Riffle, Enter on Riffle, Space on New deck reset`);
+    assert.equal(await scrollStill(page), 0, "Space on New deck scrolled the page");
+    // The control: a Space the page doesn't handle does scroll from here, so the check above can see it.
+    await page.evaluate(() => {
+      (document.activeElement as HTMLElement | null)?.blur();
+      addEventListener("keydown", (e) => e.stopImmediatePropagation(), { capture: true });
+    });
+    await page.keyboard.press("Space");
+    assert.ok((await scrollStill(page)) > 0, "an unhandled Space didn't scroll, so the Space check proves nothing");
+    console.log(`${label}: Space riffled from the page and from Riffle, Enter on Riffle, Space on New deck reset without scrolling`);
   });
   checkNetwork(label, seen);
   await context.close();
@@ -751,6 +785,9 @@ async function doubleShareFlow(label: string, opts: Opts) {
       await page.tap("#share", { force: true });
     } else await page.dblclick("#share");
     assert.equal(await page.locator("#share").getAttribute("aria-disabled"), "true", "Share isn't busy while the sheet is open");
+    const look = () => page.locator("#share").evaluate((e) => [getComputedStyle(e).opacity, getComputedStyle(e).cursor].join(" "));
+    assert.equal(await look(), "0.72 progress", "Share doesn't look busy while the sheet is open");
+    await shot(page, `${label}-share-busy.png`);
     await page.waitForFunction(() => (window as any).__shared?.length === 1, null, { timeout: 5000 });
     await page.waitForTimeout(400);
     assert.equal(await page.evaluate(() => (window as any).__shareCalls), 1, "the second tap reached the share sheet");
@@ -759,6 +796,7 @@ async function doubleShareFlow(label: string, opts: Opts) {
     assert.equal(await page.locator("#share-note").textContent(), "", "the page spoke after the share sheet");
     assert.equal(await page.locator("#download-row").isVisible(), false);
     assert.equal(await page.locator("#share").getAttribute("aria-disabled"), null, "Share stayed busy");
+    assert.equal(await look(), "1 pointer", "Share still looks busy");
     // And once the sheet has closed, Share opens it again.
     await (opts.phone ? page.tap("#share") : page.click("#share"));
     await page.waitForFunction(() => (window as any).__shared?.length === 2, null, { timeout: 5000 });
@@ -841,6 +879,9 @@ async function narrowFlow(label: string) {
       }
     };
     await fits("on a new deck");
+    // Rising sequences wraps at this width; the two figures still sit on one line.
+    const [riffles, rising] = [await page.locator("#riffles").boundingBox(), await page.locator("#rising").boundingBox()];
+    assert.ok(Math.abs(riffles.y - rising.y) < 0.5, `the figures don't line up (${riffles.y} and ${rising.y})`);
     const [r, m] = [await page.locator("#riffle").boundingBox(), await page.locator("#mute").boundingBox()];
     assert.ok(m.x >= r.x + r.width, "Mute overlaps Riffle");
     assert.ok(m.height >= 44 && m.width >= 44, "Mute is smaller than a fingertip");

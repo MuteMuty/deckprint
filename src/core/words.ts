@@ -50,8 +50,17 @@ export function sharedLine(riffles: number, rising: number): string {
   return `Someone shuffled this deck ${times(riffles)}. ${how}`;
 }
 
-/** The heading on the share picture. */
-export const imageTitle = (riffles: number): string => `Riffled ${times(riffles)}`;
+/** The heading on the share picture: the riffles the deck's order bears out, not only what a link claims. */
+export function imageTitle(riffles: number, rising: number): string {
+  const k = judgedRiffles(riffles, rising);
+  return k <= 0 ? "Still in order" : `Riffled ${times(k)}`;
+}
+
+/** The share picture's file name, by the same count as its heading. */
+export function pictureName(riffles: number, rising: number): string {
+  const k = judgedRiffles(riffles, rising);
+  return `deckprint-${k}-${k === 1 ? "riffle" : "riffles"}.png`;
+}
 
 /** The words sent with the link. */
 export function shareText(riffles: number, rising: number): string {

@@ -35,21 +35,39 @@ test("the allow-list: a pageview, the first riffle, a deck riffled seven times, 
   assert.deepEqual(EVENTS, { $pageview: {}, play_started: {}, play_finished: {}, deck_shared: { method: ["share", "copy", "download"] } });
 });
 
+/** A well-mixed deck's rising sequences: what an honest seven riffles leaves. */
+const MIXED = 26;
+
 test("play_started on the first riffle and play_finished at seven, each once per page load, resets included", () => {
   const sent: string[] = [];
   const events = new PlayEvents((name) => sent.push(name));
-  for (let k = 1; k <= 9; k++) events.riffled(k);
+  for (let k = 1; k <= 9; k++) events.riffled(k, MIXED);
   assert.deepEqual(sent, ["play_started", "play_finished"]);
   // A reset starts the count again, but nothing is sent twice.
-  for (let k = 1; k <= 8; k++) events.riffled(k);
+  for (let k = 1; k <= 8; k++) events.riffled(k, MIXED);
   assert.deepEqual(sent, ["play_started", "play_finished"]);
 });
 
 test("play_finished waits for the seventh riffle", () => {
   const sent: string[] = [];
   const events = new PlayEvents((name) => sent.push(name));
-  for (let k = 1; k <= 6; k++) events.riffled(k);
+  for (let k = 1; k <= 6; k++) events.riffled(k, MIXED);
   assert.deepEqual(sent, ["play_started"]);
-  events.riffled(7);
+  events.riffled(7, MIXED);
   assert.deepEqual(sent, ["play_started", "play_finished"]);
+});
+
+test("play_finished goes by the deck's order: a tidy deck whose link claims seven riffles or more sends none", () => {
+  // A factory-order deck from a link claiming 6, 7 or 9999 riffles, riffled on a few times here: still tidy.
+  for (const claim of [6, 7, 9999]) {
+    const sent: string[] = [];
+    const events = new PlayEvents((name) => sent.push(name));
+    events.riffled(claim + 1, 2);
+    events.riffled(claim + 2, 4);
+    events.riffled(claim + 3, 8);
+    assert.deepEqual(sent, ["play_started"], `a link claiming ${claim}`);
+    // Riffled on until the order really is mixed, it counts.
+    events.riffled(claim + 7, MIXED);
+    assert.deepEqual(sent, ["play_started", "play_finished"], `a link claiming ${claim}, then mixed`);
+  }
 });

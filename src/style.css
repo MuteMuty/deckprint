@@ -139,8 +139,11 @@ body { -webkit-tap-highlight-color: transparent; }
   gap: var(--space-md);
   margin: 0;
 }
+/* Label on top, figure at the bottom: where a label wraps (Rising sequences, on the narrowest phones), both
+   cards grow together and the figures still sit on one line. */
 .fig {
   display: grid;
+  grid-template-rows: 1fr auto;
   gap: 0.15rem;
   padding: var(--space-sm) var(--space-md);
   border: 1px solid var(--c-rule);
@@ -228,6 +231,11 @@ body { -webkit-tap-highlight-color: transparent; }
   gap: var(--space-xs) var(--space-md);
 }
 .share [hidden] { display: none; }
+/* Busy while the share sheet is open (aria-disabled, and presses are ignored): dimmed, as a busy toy button is. */
+.share .bl-button[aria-disabled="true"] { cursor: progress; opacity: 0.72; }
+@media (hover: hover) {
+  .share .bl-button[aria-disabled="true"]:hover { background: var(--c-action); }
+}
 .share-about { max-width: 30rem; text-wrap: balance; }
 .share-note:empty { min-height: 0; }
 .download-row a { display: inline-flex; align-items: center; min-height: 44px; }
