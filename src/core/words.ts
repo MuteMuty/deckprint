@@ -62,10 +62,15 @@ export function pictureName(riffles: number, rising: number): string {
   return `deckprint-${k}-${k === 1 ? "riffle" : "riffles"}.png`;
 }
 
-/** The words sent with the link. */
+/**
+ * The words sent with the link. A tidy deck claiming seven riffles or more is worded by its judged count,
+ * as the picture and its file name are; a count its order bears out is the sharer's own.
+ */
 export function shareText(riffles: number, rising: number): string {
-  const how = judgedRiffles(riffles, rising) >= RANDOM_AT ? "It has almost certainly never existed before." : "Riffle it on from here.";
-  return `I riffled this deck ${times(riffles)}. ${how}`;
+  const k = judgedRiffles(riffles, rising);
+  const how = k >= RANDOM_AT ? "It has almost certainly never existed before." : "Riffle it on from here.";
+  if (k === riffles) return `I riffled this deck ${times(riffles)}. ${how}`;
+  return `${k <= 0 ? "This deck is still in order." : `This deck looks riffled ${times(k)}.`} ${how}`;
 }
 
 /** The distance with three places, as the table prints it; a distance too small for three places says so. */
