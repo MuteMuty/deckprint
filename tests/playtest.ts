@@ -22,6 +22,7 @@
 // open tab gives a new deck and leaves the address clean. The riffle's sound is watched through Web Audio:
 // nothing before the first gesture, 52 clicks on the cards' clock, one short sound under reduced motion,
 // and Mute (aria-pressed, for this page load only). A 320 px phone run checks nothing spills sideways.
+// lab#191: shared on, a factory-order deck from a link claiming 9 or 9999 riffles is worded as still in order.
 //
 // Every request is watched: nothing may go anywhere but Deckprint's own origin and the lab hub's like
 // API. A separate run under a made-up *.brightloopapps.com address checks the usage events with the
@@ -767,6 +768,40 @@ async function tidyClaims(label: string) {
   await browser.close();
 }
 
+/**
+ * Shared on, a factory-order deck from a link claiming 9 or 9999 riffles is worded by its order everywhere:
+ * the page, the words and picture handed to the share sheet, and the picture's file name (lab#191).
+ */
+async function tidyShareFlow(label: string) {
+  const browser = await launch();
+  const { page, context, seen } = await openPage(browser, label, { width: 390, height: 844, scheme: "light", phone: true, webShare: true });
+  await check(label, async () => {
+    for (const k of [9, 9999]) {
+      const deck = freshDeck();
+      await page.goto(new URL(`/#${toFragment(deck, k)}`, base).href, { waitUntil: "load" });
+      await page.reload({ waitUntil: "load" });
+      await checkShown(page, k, true);
+      assert.equal(await page.locator("#line").textContent(), `Someone shuffled this deck ${k} times. Still in order.`);
+      assert.equal(await page.locator("body").getAttribute("data-riffles"), "0");
+      await page.evaluate(() => ((window as any).__shared = []));
+      await page.locator("#share").scrollIntoViewIfNeeded();
+      await page.tap("#share");
+      await page.waitForFunction(() => (window as any).__shared?.length === 1, null, { timeout: 5000 });
+      const [sent] = await page.evaluate(() => (window as any).__shared);
+      assert.deepEqual(fromFragment(new URL(sent.url).hash), { deck, riffles: k }, "the shared link isn't this deck");
+      assert.equal(sent.text, "This deck is still in order. Riffle it on from here.", `the words sent for a tidy deck claiming ${k}`);
+      assert.equal(sent.files[0].name, "deckprint-0-riffles.png");
+      const png = Buffer.from(sent.files[0].bytes);
+      writeFileSync(join(out, `${label}-${k}-share.png`), png);
+      await checkPicture(page, png, deck);
+    }
+    console.log(`${label}: factory-order decks claiming 9 and 9999 riffles were shared as still in order`);
+  });
+  checkNetwork(label, seen);
+  await context.close();
+  await browser.close();
+}
+
 /** Share tapped twice quickly, with a share sheet that stays open: it opens once, and nothing is copied. */
 async function doubleShareFlow(label: string, opts: Opts) {
   const browser = await launch();
@@ -1043,6 +1078,7 @@ await linkFlow("link-phone-light", { ...PHONE, scheme: "light" });
 await linkFlow("link-laptop-dark", { ...LAPTOP, scheme: "dark" });
 await brokenLinks("broken-links");
 await tidyClaims("tidy-claims");
+await tidyShareFlow("tidy-share");
 await shareSheetFlow("share-sheet-phone-light", { ...PHONE, scheme: "light" });
 await shareSheetFlow("share-sheet-laptop-dark", { ...LAPTOP, scheme: "dark" });
 await copyFlow("copy-phone-dark", { ...PHONE, scheme: "dark" });

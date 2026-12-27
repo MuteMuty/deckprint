@@ -92,7 +92,18 @@ test("a factory-order or nearly fresh deck never gets the never-existed card, wh
   assert.equal(sharedLine(9, 1), "Someone shuffled this deck 9 times. Still in order.");
   assert.equal(line(9, 1), "Riffles: 9. Still in order.");
   assert.equal(sharedLine(9, 12), "Someone shuffled this deck 9 times. Still ordered.");
-  assert.equal(shareText(9, 1), "I riffled this deck 9 times. Riffle it on from here.");
+});
+
+test("the words sent with a tidy deck go by its order too, and an honest count keeps its words", () => {
+  for (const k of [7, 9, 9999]) {
+    assert.equal(shareText(k, 1), "This deck is still in order. Riffle it on from here.", `a deck in factory order claiming ${k}`);
+    assert.equal(shareText(k, 2), "This deck looks riffled once. Riffle it on from here.");
+    assert.equal(shareText(k, 16), "This deck looks riffled 4 times. Riffle it on from here.");
+  }
+  assert.equal(shareText(8, MIXED), "I riffled this deck 8 times. It has almost certainly never existed before.");
+  assert.equal(shareText(8, MIXED_RISING), "I riffled this deck 8 times. It has almost certainly never existed before.");
+  // Under seven riffles a count is never second-guessed, however tidy the deck.
+  assert.equal(shareText(4, 1), "I riffled this deck 4 times. Riffle it on from here.");
 });
 
 test("the share picture goes by the deck's order too: a tidy deck claiming seven riffles or more isn't titled with the claim", () => {
