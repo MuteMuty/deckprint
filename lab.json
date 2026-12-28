@@ -1,6 +1,6 @@
 {
   "name": "deckprint",
-  "url": "https://deckprint.erko-erka1.workers.dev",
+  "url": "https://deckprint.brightloopapps.com",
   "worker": "deckprint",
   "commands": {
     "install": "npm ci",

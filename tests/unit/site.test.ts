@@ -1,4 +1,4 @@
-// The scaffold: a workers.dev preview with no route yet, the 404 page for unknown addresses, crawler
+// The site: live at its own subdomain (and still on workers.dev), the 404 page for unknown addresses, crawler
 // files, share tags for the launch address, the shared chrome, the design system's parts and the
 // source of the randomness figure on the page.
 import { test } from "node:test";
@@ -9,12 +9,14 @@ import { SOURCE_URL } from "../../src/core/randomness.ts";
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 const URL_ = "https://deckprint.brightloopapps.com/";
 
-test("wrangler: static files from dist on workers.dev, with no route or custom domain", () => {
+test("wrangler: static files from dist, on the launch subdomain as its one route and still on workers.dev", () => {
   const w = read("wrangler.jsonc");
   assert.match(w, /"name": "deckprint"/);
   assert.match(w, /"workers_dev": true/);
   assert.match(w, /"directory": "\.\/dist"/);
-  assert.doesNotMatch(w, /"routes?"|custom_domain/);
+  assert.match(w, /"routes": \[\{ "pattern": "deckprint\.brightloopapps\.com", "custom_domain": true \}\]/);
+  assert.equal(w.match(/"pattern"/g)?.length, 1, "one route");
+  assert.doesNotMatch(w, /"route"\s*:/, "a second, single route");
   assert.match(w, /"not_found_handling":\s*"404-page"/);
 });
 
@@ -22,8 +24,7 @@ test("lab.json names the worker, its commands and the smoke path", () => {
   const lab = JSON.parse(read("lab.json"));
   assert.equal(lab.name, "deckprint");
   assert.equal(lab.worker, "deckprint");
-  // The preview's address until launch day, then the launch address.
-  assert.match(lab.url, /^https:\/\/deckprint\.(brightloopapps\.com|erko-erka1\.workers\.dev)$/);
+  assert.equal(lab.url, "https://deckprint.brightloopapps.com");
   assert.equal(lab.commands.deploy, "npm run check && npx wrangler deploy");
   for (const k of ["install", "test", "build", "serve", "playtest"]) assert.ok(lab.commands[k], k);
   assert.deepEqual(lab.smoke, ["/"]);

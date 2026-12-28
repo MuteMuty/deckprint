@@ -1,0 +1,10 @@
+/* The 404 page's layout. It is built without the app's style.css (vite.404.config.ts), so it sets the
+   same full-height body here, and lets main take the free space so the footer sits at the bottom. */
+
+body {
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+}
+
+main { flex: 1; }
