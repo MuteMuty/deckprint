@@ -1,6 +1,6 @@
 # Deckprint
 
-**Shuffle a deck with your finger and watch it become an order no one has ever held.** It will be at **[deckprint.brightloopapps.com](https://deckprint.brightloopapps.com)** once it launches.
+**Shuffle a deck with your finger and watch it become an order no one has ever held.** Play it at **[deckprint.brightloopapps.com](https://deckprint.brightloopapps.com)**.
 
 ![Deckprint: a fanned deck of 52 cards in rainbow order, and the same colours scattered after seven riffles](public/og.png)
 
