@@ -22,6 +22,7 @@
 // open tab gives a new deck and leaves the address clean. The riffle's sound is watched through Web Audio:
 // nothing before the first gesture, 52 clicks on the cards' clock, one short sound under reduced motion,
 // and Mute (aria-pressed, for this page load only). A 320 px phone run checks nothing spills sideways.
+// lab#171: the 404 page's body fills the window at phone and desktop sizes, in light and dark.
 // lab#191: shared on, a factory-order deck from a link claiming 9 or 9999 riffles is worded as still in order.
 //
 // Every request is watched: nothing may go anywhere but Deckprint's own origin and the lab hub's like
@@ -949,6 +950,32 @@ async function narrowFlow(label: string) {
   await browser.close();
 }
 
+// --- the 404 page ------------------------------------------------------------------------------
+// 404.html is built on its own (vite.404.config.ts) without the app's style.css, so it carries its own
+// page layout (src/notfound.css). Its body fills the window, so no other background shows below it, and
+// the footer sits at the bottom.
+async function notFoundFlow(label: string, opts: Opts) {
+  const browser = await launch();
+  const { page, context, seen } = await openPage(browser, label, { ...opts, path: "/404.html" });
+  await check(label, async () => {
+    await shot(page, `${label}.png`);
+    assert.equal(await page.locator("h1").textContent(), "Nothing here.");
+    const m = await page.evaluate(() => ({
+      body: document.body.getBoundingClientRect().height,
+      footer: document.querySelector("footer").getBoundingClientRect().bottom,
+      view: innerHeight,
+      scroll: document.documentElement.scrollHeight,
+    }));
+    assert.ok(m.body >= m.view - 0.5, `the body is ${m.body} px tall in a ${m.view} px window`);
+    assert.ok(Math.abs(m.footer - m.view) <= 1, `the footer ends at ${m.footer} px, not at the window's bottom (${m.view} px)`);
+    assert.ok(m.scroll <= m.view, `the page scrolls (${m.scroll} px in a ${m.view} px window)`);
+    console.log(`${label}: the body fills the ${m.view} px window; the footer sits at the bottom`);
+  });
+  checkNetwork(label, seen);
+  await context.close();
+  await browser.close();
+}
+
 // --- usage events (lab#71) ---------------------------------------------------------------------
 // On localhost the shared script is never fetched. Here Deckprint runs under a made-up
 // deckprint.playtest.brightloopapps.com, answered by the local server, with the hub's built script served
@@ -1089,6 +1116,10 @@ await soundFlow("sound-phone-dark", { ...PHONE, scheme: "dark" });
 await soundFlow("sound-laptop-light", { ...LAPTOP, scheme: "light" });
 await narrowFlow("phone-320-light");
 await reducedFlow("reduced-motion-phone-light");
+await notFoundFlow("404-phone-light", { ...PHONE, scheme: "light" });
+await notFoundFlow("404-phone-dark", { ...PHONE, scheme: "dark" });
+await notFoundFlow("404-desktop-light", { width: 1280, height: 900, phone: false, scheme: "light" });
+await notFoundFlow("404-desktop-dark", { width: 1280, height: 900, phone: false, scheme: "dark" });
 await likesQuiet("down");
 await likesQuiet("slow");
 await analyticsRun("analytics", null);
